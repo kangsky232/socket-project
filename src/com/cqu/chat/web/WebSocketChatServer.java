@@ -298,6 +298,14 @@ public class WebSocketChatServer {
         }
 
         switch (type) {
+            case "private_typing": {
+                WsSession target = onlineClients.get(str(msg.get("to")));
+                Object typing = msg.get("typing");
+                if (target != null && target != session && !target.isClosed() && typing instanceof Boolean) {
+                    safeSendText(target, SimpleJson.obj("type", "private_typing", "from", sender, "typing", typing));
+                }
+                break;
+            }
             case "private_text": {
                 String to = str(msg.get("to"));
                 String text = str(msg.get("text"));

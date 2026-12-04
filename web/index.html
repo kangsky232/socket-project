@@ -6,35 +6,40 @@
 <title>LinkFlow · 多人实时聊天</title>
 <style>
   :root {
-    --page-bg: #eef2f6;
-    --shell-bg: #ffffff;
-    --sidebar-bg: #f8fafc;
-    --chat-bg: #f9fafb;
+    --page-bg: #f3f7f5;
+    --shell-bg: #e9f4ed;
+    --sidebar-bg: rgba(250, 252, 255, 0.48);
+    --chat-bg: #f4f7fd;
     --surface: #ffffff;
     --surface-2: #f1f5f9;
     --border: rgba(15, 23, 42, 0.08);
     --border-strong: rgba(15, 23, 42, 0.14);
     --text: #0f172a;
     --text-2: #475569;
-    --muted: #94a3b8;
-    --accent: #4f46e5;
-    --accent-2: #6366f1;
-    --accent-soft: rgba(79, 70, 229, 0.10);
+    --muted: #52637b;
+    --accent: #315c9b;
+    --accent-2: #4483bd;
+    --accent-soft: rgba(68, 113, 191, 0.12);
     --green: #10b981;
     --danger: #ef4444;
     --danger-soft: rgba(239, 68, 68, 0.10);
-    --bubble-self-bg: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
-    --bubble-self-shadow: 0 6px 18px rgba(79, 70, 229, 0.22);
-    --bubble-peer-bg: #ffffff;
+    --bubble-self-bg: linear-gradient(135deg, #20395f, #32699b);
+    --bubble-self-shadow: 0 6px 18px rgba(38, 82, 141, 0.19);
+    --bubble-peer-bg: rgba(255, 255, 255, 0.83);
     --bubble-peer-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-    --glass: rgba(255, 255, 255, 0.82);
+    --glass: rgba(249, 252, 255, 0.62);
+    --glass-edge: rgba(255, 255, 255, 0.86);
+    --glass-shadow: rgba(73, 105, 166, 0.16);
+    --chat-background:
+      linear-gradient(rgba(252, 255, 251, 0.38), rgba(252, 255, 251, 0.44)),
+      url('./chat-background.png') center 53% / cover no-repeat;
     --shell-shadow: 0 20px 60px rgba(15, 23, 42, 0.08), 0 2px 10px rgba(15, 23, 42, 0.04);
   }
 
   [data-theme="dark"] {
-    --page-bg: #090d16;
-    --shell-bg: #0f1624;
-    --sidebar-bg: #111827;
+    --page-bg: #060910;
+    --shell-bg: #0a101c;
+    --sidebar-bg: rgba(14, 22, 38, 0.78);
     --chat-bg: #0b1120;
     --surface: #161f33;
     --surface-2: #1e293b;
@@ -42,7 +47,7 @@
     --border-strong: rgba(255, 255, 255, 0.15);
     --text: #f1f5f9;
     --text-2: #cbd5e1;
-    --muted: #64748b;
+    --muted: #a2afc6;
     --accent: #6366f1;
     --accent-2: #818cf8;
     --accent-soft: rgba(99, 102, 241, 0.18);
@@ -51,9 +56,16 @@
     --danger-soft: rgba(248, 113, 113, 0.16);
     --bubble-self-bg: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
     --bubble-self-shadow: 0 8px 22px rgba(79, 70, 229, 0.30);
-    --bubble-peer-bg: #161f33;
+    --bubble-peer-bg: rgba(21, 32, 53, 0.90);
     --bubble-peer-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
-    --glass: rgba(15, 22, 36, 0.80);
+    --glass: rgba(17, 26, 44, 0.76);
+    --glass-edge: rgba(221, 234, 255, 0.11);
+    --glass-shadow: rgba(0, 0, 0, 0.28);
+    --chat-background:
+      radial-gradient(ellipse at 97% 10%, rgba(217, 119, 87, 0.11), transparent 43%),
+      radial-gradient(ellipse at 44% 43%, rgba(129, 148, 203, 0.06), transparent 64%),
+      radial-gradient(ellipse at 16% 0%, rgba(117, 76, 197, 0.16), transparent 56%),
+      radial-gradient(ellipse at 92% 94%, rgba(49, 103, 196, 0.22), transparent 69%);
     --shell-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
   }
 
@@ -68,7 +80,7 @@
     align-items: center;
     justify-content: center;
     padding: 16px;
-    transition: background .25s ease, color .25s ease;
+    transition: color .25s ease;
   }
 
   /* 滚动条微调 */
@@ -79,10 +91,7 @@
   /* 登录遮罩 */
   #loginOverlay {
     position: fixed; inset: 0; z-index: 100;
-    background:
-      radial-gradient(circle at 18% 22%, rgba(99, 102, 241, 0.22), transparent 42%),
-      radial-gradient(circle at 82% 78%, rgba(16, 185, 129, 0.18), transparent 44%),
-      var(--page-bg);
+    background: var(--page-bg);
     display: flex; align-items: center; justify-content: center;
     padding: 20px;
   }
@@ -94,7 +103,7 @@
     width: 400px; max-width: 100%;
     padding: 38px 34px 32px;
     border-radius: 24px;
-    box-shadow: var(--shell-shadow);
+    box-shadow: inset 0 1px var(--glass-edge), var(--shell-shadow);
     text-align: center;
     animation: popIn .35s cubic-bezier(.16,1,.3,1);
   }
@@ -105,7 +114,7 @@
   .brand-mark {
     width: 52px; height: 52px; margin: 0 auto 16px;
     border-radius: 16px;
-    background: linear-gradient(135deg, #4f46e5, #06b6d4);
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
     display: flex; align-items: center; justify-content: center;
     color: #fff; box-shadow: 0 12px 24px rgba(79, 70, 229, 0.28);
   }
@@ -140,17 +149,23 @@
   /* 悬浮圆角主窗口 */
   #app {
     width: 100%; max-width: 1320px; height: 100%;
-    background: var(--shell-bg);
-    border: 1px solid var(--border);
+    background: var(--chat-background), var(--shell-bg);
+    border: 1px solid var(--glass-edge);
     border-radius: 22px;
     box-shadow: var(--shell-shadow);
     display: flex; overflow: hidden;
-    position: relative;
+    position: relative; isolation: isolate;
+  }
+  .signal-field {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    z-index: -1; pointer-events: none;
   }
 
   /* 左侧边栏 */
   .sidebar {
     width: 292px; background: var(--sidebar-bg);
+    backdrop-filter: blur(20px) saturate(120%);
+    box-shadow: inset 1px 0 var(--glass-edge);
     border-right: 1px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
   }
@@ -162,8 +177,10 @@
   .avatar {
     width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
     display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
     font-weight: 700; color: #fff; font-size: 15px; letter-spacing: .3px;
   }
+  .avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .avatar-sm { width: 32px; height: 32px; border-radius: 10px; font-size: 13px; }
   .profile-meta { min-width: 0; }
   .profile-name { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -222,7 +239,7 @@
   }
 
   /* 右侧主聊天区 */
-  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--chat-bg); position: relative; }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 
   #welcomePane {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -243,12 +260,24 @@
 
   #chatPane { flex: 1; display: none; flex-direction: column; min-height: 0; position: relative; }
   .chat-header {
-    height: 66px; background: var(--glass); backdrop-filter: blur(14px);
+    height: 66px; flex-shrink: 0; background: var(--glass); backdrop-filter: blur(16px);
+    box-shadow: inset 0 1px var(--glass-edge);
     border-bottom: 1px solid var(--border);
     padding: 0 24px; display: flex; align-items: center; justify-content: space-between;
   }
   .chat-header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .chat-title { font-size: 15px; font-weight: 700; }
+  .chat-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+  .typing-dot {
+    flex: 0 0 8px; height: 8px; border-radius: 50%; background: #22c55e;
+    animation: typing-bounce .75s ease-in-out infinite;
+  }
+  @keyframes typing-bounce {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-5px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .typing-dot { animation: none; }
+  }
   .chat-sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 480px; }
   .btn-leave {
     background: var(--danger-soft); color: var(--danger); border: none; border-radius: 9px;
@@ -372,19 +401,21 @@
   /* 极简统一输入栏 */
   .composer-wrap { padding: 0 22px 18px; }
   .composer-box {
-    background: var(--surface);
+    background: var(--glass); backdrop-filter: blur(16px) saturate(120%);
     border: 1.5px solid var(--border-strong);
     border-radius: 16px; padding: 10px 12px;
+    box-shadow: inset 0 1px var(--glass-edge), 0 10px 28px var(--glass-shadow);
     transition: border-color .2s, box-shadow .2s;
   }
   .composer-box:focus-within {
     border-color: var(--accent);
-    box-shadow: 0 0 0 4px var(--accent-soft);
+    box-shadow: inset 0 1px var(--glass-edge), 0 0 0 4px var(--accent-soft);
   }
   #msgInput {
     width: 100%; resize: none; height: 50px; border: none; background: transparent;
     color: var(--text); font-size: 14px; font-family: inherit; outline: none; line-height: 1.5;
   }
+  #msgInput::placeholder { color: var(--muted); }
   .composer-foot {
     display: flex; align-items: center; justify-content: space-between;
     margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
@@ -461,6 +492,25 @@
     #app { border-radius: 0; border: none; }
     .sidebar { width: 220px; }
   }
+  @media (max-width: 540px) {
+    .sidebar { width: clamp(104px, 34vw, 164px); }
+    .profile-bar { flex-wrap: wrap; padding: 12px 9px; }
+    .profile-left, .nav-left { gap: 6px; }
+    .sidebar .avatar { width: 26px; height: 26px; border-radius: 8px; }
+    .section-header { padding: 12px 8px 6px; gap: 4px; letter-spacing: 0; }
+    .btn-create-group { padding: 4px 5px; white-space: nowrap; }
+    .list-scroll { padding-inline: 5px; }
+    .nav-item { padding-inline: 6px; gap: 4px; }
+    #welcomePane { padding: 16px; }
+    .chat-header, .messages { padding-inline: 12px; }
+    .composer-wrap { padding: 0 8px 10px; }
+    .composer-box { padding-inline: 8px; }
+    .composer-foot { flex-wrap: wrap; gap: 4px; }
+    .composer-foot > :last-child { margin-left: auto; }
+    .composer-tools { gap: 2px; }
+    .tool-btn, #sendBtn { padding-inline: 4px; white-space: nowrap; }
+    .send-hint { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -490,6 +540,7 @@
 
 <!-- 主界面 -->
 <div id="app">
+  <canvas class="signal-field" id="signalField" aria-hidden="true"></canvas>
   <aside class="sidebar">
     <div class="profile-bar">
       <div class="profile-left">
@@ -551,7 +602,10 @@
         <div class="chat-header-left">
           <div class="avatar avatar-sm" id="chatAvatar">?</div>
           <div style="min-width:0;">
-            <div class="chat-title" id="chatTitle">-</div>
+            <div class="chat-title">
+              <span id="chatTitle">-</span>
+              <span class="typing-dot" id="typingDot" role="img" aria-label="对方正在输入" title="对方正在输入" hidden></span>
+            </div>
             <div class="chat-sub" id="chatSub">-</div>
           </div>
         </div>
@@ -630,6 +684,7 @@
 
 <script>
 const CHUNK_SIZE = 64 * 1024;
+const USER_AVATAR_COUNT = 6;
 const AVATAR_GRADIENTS = [
   'linear-gradient(135deg, #4f46e5, #06b6d4)',
   'linear-gradient(135deg, #ec4899, #f97316)',
@@ -646,16 +701,37 @@ let groups = {};
 let histories = {};
 let unread = {};
 let currentChat = null;
+const typingPeers = new Map();
+let typingIdleTimer = null;
+let lastTypingNotice = -Infinity;
 let incomingFiles = {};
 let heartbeatTimer = null;
 let hideProgressTimer = null;
 let copiedAttachment = null; // { file: File, isImage: boolean }
 let previewCurrentItem = null;
 
-function avatarStyle(name) {
+function avatarIndex(name, count) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+  return Math.abs(hash) % count;
+}
+
+function avatarStyle(name) {
+  return AVATAR_GRADIENTS[avatarIndex(name, AVATAR_GRADIENTS.length)];
+}
+
+function setUserAvatar(container, name) {
+  const image = document.createElement('img');
+  image.alt = '';
+  image.decoding = 'async';
+  image.addEventListener('error', () => {
+    if (image.parentNode === container) {
+      container.textContent = String.fromCodePoint(name.codePointAt(0)).toUpperCase();
+    }
+  }, { once: true });
+  container.style.background = avatarStyle(name);
+  container.replaceChildren(image);
+  image.src = `./avatars/cat-${avatarIndex(name, USER_AVATAR_COUNT) + 1}.png`;
 }
 
 function showToast(msg) {
@@ -691,6 +767,146 @@ document.getElementById('themeToggleBtn').onclick = () => {
 const savedTheme = localStorage.getItem('linkflow_theme');
 if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
 
+function createSignalField() {
+  const canvas = document.getElementById('signalField');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const root = document.documentElement;
+  const chatArea = document.getElementById('mainArea');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const palette = [[138, 176, 138], [168, 201, 168], [197, 224, 197], [232, 244, 232]];
+  const pulseDuration = 2600;
+  let width = 0;
+  let height = 0;
+  let chatStart = 0;
+  let frame = 0;
+  let lastDraw = -Infinity;
+  let lastBeat = null;
+  let colorOffset = 0;
+
+  function signalColor(phase, opacity, lift = 0) {
+    const index = (phase % 1) * palette.length;
+    const start = Math.floor(index);
+    const fraction = index - start;
+    const blend = fraction * fraction * (3 - 2 * fraction);
+    const next = palette[(start + 1) % palette.length];
+    const channels = palette[start].map((channel, i) => {
+      const mixed = channel + (next[i] - channel) * blend;
+      return Math.round(mixed + (255 - mixed) * lift);
+    });
+    return `rgba(${channels.join(', ')}, ${opacity})`;
+  }
+
+  function pulseAt(x, head) {
+    const distance = x - head;
+    const spread = distance < 0 ? 0.092 : 0.033;
+    const normalized = distance / spread;
+    return Math.exp(-normalized * normalized);
+  }
+
+  function draw(now = performance.now()) {
+    if (!width || !height) return;
+    const dark = root.dataset.theme === 'dark';
+    const middle = height * 0.51;
+    const amplitude = Math.min(108, height * 0.18, width * 0.20);
+    const progress = lastBeat === null || reducedMotion.matches ? 1 : Math.min(1, (now - lastBeat) / pulseDuration);
+    const strength = Math.min(progress / 0.13, (1 - progress) / 0.38, 1);
+    const travel = (1 - chatStart) * 0.92 * progress;
+    const head = chatStart + (1 - chatStart) * 0.04 + travel;
+    const colorPhase = colorOffset + progress * 0.10;
+    const colorLift = dark ? 0.2 : 0;
+    const steps = Math.max(320, Math.ceil(width / 1.6));
+    ctx.clearRect(0, 0, width, height);
+
+    const ink = ctx.createLinearGradient(0, 0, width, 0);
+    const colorStops = 40;
+    for (let i = 0; i <= colorStops; i++) {
+      const x = i / colorStops;
+      const fade = Math.min(1, x * 6, (1 - x) * 8);
+      const pulse = strength * pulseAt(x, head);
+      ink.addColorStop(x, signalColor(colorPhase + x * 0.74, fade * (0.58 + 0.42 * pulse), colorLift));
+    }
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const x = i / steps;
+      const phase = 2 * Math.PI * (x - travel);
+      const carrier = Math.sin(phase * 21 + 0.3 + 1.1 * Math.sin(phase * 5));
+      const spike = carrier * (0.29 + 0.71 * carrier * carrier);
+      const ripple = 0.12 * Math.sin(phase * 52 - 0.3);
+      const pulse = strength * pulseAt(x, head);
+      const y = middle + amplitude * pulse * (spike + ripple);
+      if (i === 0) ctx.moveTo(0, y);
+      else ctx.lineTo(x * width, y);
+    }
+    ctx.strokeStyle = ink;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1;
+    ctx.shadowColor = dark ? 'rgba(197, 224, 197, 0.58)' : 'rgba(59, 97, 64, 0.80)';
+    ctx.shadowBlur = dark ? 7 : 3.5;
+    ctx.stroke();
+  }
+
+  function pulseIsActive(now) {
+    return lastBeat !== null && now - lastBeat < pulseDuration && !reducedMotion.matches && !document.hidden;
+  }
+
+  function animate(now) {
+    if (!pulseIsActive(now)) {
+      draw(now);
+      return;
+    }
+    if (now - lastDraw >= 31) {
+      lastDraw = now;
+      draw(now);
+    }
+    frame = requestAnimationFrame(animate);
+  }
+
+  function syncMotion() {
+    cancelAnimationFrame(frame);
+    const now = performance.now();
+    lastDraw = now;
+    draw(now);
+    if (pulseIsActive(now)) frame = requestAnimationFrame(animate);
+  }
+
+  function resize() {
+    const bounds = canvas.getBoundingClientRect();
+    width = bounds.width;
+    height = bounds.height;
+    chatStart = width ? (chatArea.getBoundingClientRect().left - bounds.left) / width : 0;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    draw();
+  }
+
+  new ResizeObserver(resize).observe(canvas);
+  new MutationObserver(() => draw()).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  reducedMotion.addEventListener('change', syncMotion);
+  document.addEventListener('visibilitychange', syncMotion);
+  resize();
+  return {
+    beat() {
+      lastBeat = performance.now();
+      colorOffset = (colorOffset + 0.10) % 1;
+      syncMotion();
+    },
+    reset() {
+      lastBeat = null;
+      syncMotion();
+    }
+  };
+}
+
+const signalField = createSignalField();
+
+function sendHeartbeat() {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+}
+
 function connectAndLogin() {
   const name = document.getElementById('usernameInput').value.trim();
   const errEl = document.getElementById('loginError');
@@ -708,6 +924,11 @@ function connectAndLogin() {
   };
   ws.onclose = () => {
     clearInterval(heartbeatTimer);
+    signalField?.reset();
+    stopTyping();
+    typingPeers.forEach(timer => clearTimeout(timer));
+    typingPeers.clear();
+    updateTypingDot();
     if (myUsername) showToast('与服务器的连接已断开，请刷新页面重新登录');
   };
   ws.onerror = () => { errEl.textContent = '无法连接服务器，请确认后端已启动'; };
@@ -720,25 +941,34 @@ function handleJson(msg) {
         myUsername = msg.username;
         document.getElementById('loginOverlay').style.display = 'none';
         document.getElementById('myName').textContent = myUsername;
-        const av = document.getElementById('myAvatar');
-        av.textContent = myUsername[0].toUpperCase();
-        av.style.background = avatarStyle(myUsername);
+        setUserAvatar(document.getElementById('myAvatar'), myUsername);
         document.title = `${myUsername} · LinkFlow`;
-        heartbeatTimer = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
-        }, 5000);
+        sendHeartbeat();
+        heartbeatTimer = setInterval(sendHeartbeat, 5000);
       } else {
         document.getElementById('loginError').textContent = msg.message || '登录失败';
         ws.close();
       }
       break;
 
+    case 'pong':
+      if (myUsername) signalField?.beat();
+      break;
+
     case 'online_list':
       onlineUsers = msg.users || [];
+      for (const name of typingPeers.keys()) {
+        if (!onlineUsers.includes(name)) setPeerTyping(name, false);
+      }
       renderSidebar();
       break;
 
+    case 'private_typing':
+      setPeerTyping(msg.from, msg.typing === true);
+      break;
+
     case 'private_text':
+      setPeerTyping(msg.from, false);
       pushMessage('U:' + msg.from, { kind: 'text', from: msg.from, text: msg.text, ts: msg.ts });
       break;
 
@@ -850,13 +1080,14 @@ function renderSidebar() {
       div.className = 'nav-item' + (currentChat && currentChat.key === key ? ' active' : '');
       div.innerHTML = `
         <div class="nav-left">
-          <div class="avatar avatar-sm" style="background:${avatarStyle(u)}">${escapeHtml(u[0].toUpperCase())}</div>
+          <div class="avatar avatar-sm"></div>
           <div class="nav-info">
             <div class="nav-name">${escapeHtml(u)}</div>
             <div class="nav-sub">在线 · 点击私聊</div>
           </div>
         </div>
         ${unread[key] ? `<span class="badge">${unread[key]}</span>` : ''}`;
+      setUserAvatar(div.querySelector('.avatar'), u);
       div.onclick = () => selectChat('private', u);
       uList.appendChild(div);
     });
@@ -889,6 +1120,7 @@ function renderSidebar() {
 
 function selectChat(scope, id) {
   const key = (scope === 'private' ? 'U:' : 'G:') + id;
+  if (currentChat?.key !== key) stopTyping();
   currentChat = { scope, id, key };
   delete unread[key];
   document.getElementById('welcomePane').style.display = 'none';
@@ -905,11 +1137,11 @@ function selectChat(scope, id) {
 
 function updateHeader() {
   if (!currentChat) return;
+  updateTypingDot();
   const av = document.getElementById('chatAvatar');
   const leaveBtn = document.getElementById('leaveGroupBtn');
   if (currentChat.scope === 'private') {
-    av.textContent = currentChat.id[0].toUpperCase();
-    av.style.background = avatarStyle(currentChat.id);
+    setUserAvatar(av, currentChat.id);
     document.getElementById('chatTitle').textContent = currentChat.id;
     document.getElementById('chatSub').textContent = '一对一定向通道 · 仅双方可见';
     leaveBtn.style.display = 'none';
@@ -922,6 +1154,51 @@ function updateHeader() {
     document.getElementById('chatSub').textContent = g ? `${g.members.length} 名成员：${g.members.join('、')}` : '';
     leaveBtn.style.display = 'inline-block';
   }
+}
+
+function updateTypingDot() {
+  document.getElementById('typingDot').hidden =
+    currentChat?.scope !== 'private' || !typingPeers.has(currentChat.id);
+}
+
+function setPeerTyping(name, typing) {
+  clearTimeout(typingPeers.get(name));
+  if (typing) {
+    // A timeout also clears the dot if the sender closes the tab before sending a stop event.
+    typingPeers.set(name, setTimeout(() => setPeerTyping(name, false), 4000));
+  } else {
+    typingPeers.delete(name);
+  }
+  updateTypingDot();
+}
+
+function sendTyping(typing) {
+  if (currentChat?.scope === 'private' && ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'private_typing', to: currentChat.id, typing }));
+  }
+}
+
+function stopTyping() {
+  if (typingIdleTimer === null) return;
+  clearTimeout(typingIdleTimer);
+  typingIdleTimer = null;
+  lastTypingNotice = -Infinity;
+  sendTyping(false);
+}
+
+function handleTypingInput(event) {
+  if (currentChat?.scope !== 'private' || ws?.readyState !== WebSocket.OPEN) return;
+  if (!event.target.value.trim()) {
+    stopTyping();
+    return;
+  }
+  const now = performance.now();
+  if (now - lastTypingNotice >= 1000) {
+    sendTyping(true);
+    lastTypingNotice = now;
+  }
+  clearTimeout(typingIdleTimer);
+  typingIdleTimer = setTimeout(stopTyping, 2000);
 }
 
 function appendMessageDom(item) {
@@ -1018,6 +1295,7 @@ function sendCurrentText() {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  stopTyping();
   const ts = Date.now();
   if (currentChat.scope === 'private') {
     ws.send(JSON.stringify({ type: 'private_text', to: currentChat.id, text }));
@@ -1223,8 +1501,14 @@ document.getElementById('imgPreviewCopy').onclick = () => {
 document.getElementById('loginBtn').onclick = connectAndLogin;
 document.getElementById('usernameInput').addEventListener('keydown', e => { if (e.key === 'Enter') connectAndLogin(); });
 document.getElementById('sendBtn').onclick = sendCurrentText;
-document.getElementById('msgInput').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrentText(); }
+const messageInput = document.getElementById('msgInput');
+messageInput.addEventListener('input', handleTypingInput);
+messageInput.addEventListener('blur', stopTyping);
+messageInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    sendCurrentText();
+  }
 });
 document.getElementById('sendImgBtn').onclick = () => document.getElementById('imgInput').click();
 document.getElementById('sendFileBtn').onclick = () => document.getElementById('fileInput').click();
