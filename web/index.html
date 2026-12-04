@@ -185,10 +185,29 @@
   .profile-meta { min-width: 0; }
   .profile-name { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .profile-status { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+  .profile-status.offline { color: var(--danger); font-weight: 600; }
   .dot-live {
     width: 7px; height: 7px; border-radius: 50%; background: var(--green);
     box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
   }
+  .dot-live.offline {
+    background: var(--danger);
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+  }
+  .chat-sub.offline { color: var(--danger); font-weight: 600; }
+  #offlineBanner {
+    display: none; align-items: center; justify-content: space-between; gap: 12px;
+    background: var(--danger-soft); color: var(--danger);
+    border-bottom: 1px solid rgba(239, 68, 68, 0.22);
+    padding: 9px 22px; font-size: 13px; font-weight: 600;
+    backdrop-filter: blur(12px); z-index: 20;
+  }
+  #reconnectBtn {
+    background: var(--danger); color: #fff; border: none;
+    border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: opacity .15s;
+  }
+  #reconnectBtn:hover { opacity: 0.88; }
   .icon-actions { display: flex; align-items: center; gap: 6px; }
   .icon-btn {
     width: 32px; height: 32px; border-radius: 9px;
@@ -548,7 +567,7 @@
         <div class="avatar" id="myAvatar">?</div>
         <div class="profile-meta">
           <div class="profile-name" id="myName">未登录</div>
-          <div class="profile-status"><span class="dot-live"></span>在线 · 心跳正常</div>
+          <div class="profile-status" id="myStatus"><span class="dot-live" id="myStatusDot"></span><span id="myStatusText">在线 · 心跳正常</span></div>
         </div>
       </div>
       <div class="icon-actions">
@@ -562,6 +581,11 @@
             <rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path>
           </svg>
         </a>
+        <button class="icon-btn" id="logoutBtn" title="退出登录 / 切换昵称">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -579,6 +603,10 @@
   </aside>
 
   <main class="main" id="mainArea">
+    <div id="offlineBanner">
+      <span id="offlineBannerText">● 与服务器连接已断开，当前处于离线状态</span>
+      <button id="reconnectBtn">重新连接</button>
+    </div>
     <div id="welcomePane">
       <div class="welcome-icon">
         <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -911,11 +939,39 @@ function sendHeartbeat() {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
 }
 
-function connectAndLogin() {
+let prevOnlineUsers = new Set();
+let manualLogout = false;
+
+function setSelfOnlineState(isOnline, customText) {
+  const statusEl = document.getElementById('myStatus');
+  const dotEl = document.getElementById('myStatusDot');
+  const textEl = document.getElementById('myStatusText');
+  const banner = document.getElementById('offlineBanner');
+  if (isOnline) {
+    statusEl.classList.remove('offline');
+    dotEl.classList.remove('offline');
+    textEl.textContent = customText || '在线 · 心跳正常';
+    banner.style.display = 'none';
+    if (myUsername) document.title = `${myUsername} · LinkFlow`;
+  } else {
+    statusEl.classList.add('offline');
+    dotEl.classList.add('offline');
+    textEl.textContent = customText || '已离线 · 连接已断开';
+    banner.style.display = 'flex';
+    if (myUsername) document.title = `[离线] ${myUsername} · LinkFlow`;
+  }
+}
+
+function connectAndLogin(isAuto = false) {
   const name = document.getElementById('usernameInput').value.trim();
   const errEl = document.getElementById('loginError');
   if (!name) { errEl.textContent = '请输入用户昵称'; return; }
-  errEl.textContent = '正在建立 Socket 连接...';
+  errEl.textContent = isAuto ? '正在自动恢复会话...' : '正在建立 Socket 连接...';
+  manualLogout = false;
+
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    try { ws.close(); } catch (e) {}
+  }
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -939,9 +995,59 @@ function connectAndLogin() {
     incomingFiles.clear();
     outgoingFiles.clear();
     clearTransferProgress(progressTransferId);
-    if (myUsername) showToast('与服务器的连接已断开，请刷新页面重新登录');
+    if (!manualLogout && myUsername) {
+      setSelfOnlineState(false, '已离线 · 连接已断开');
+      onlineUsers = [];
+      renderSidebar();
+      if (currentChat) updateHeader();
+      showToast('与服务器的连接已断开，当前已离线');
+    }
   };
   ws.onerror = () => { errEl.textContent = '无法连接服务器，请确认后端已启动'; };
+}
+
+function saveTabHistory() {
+  if (!myUsername) return;
+  try {
+    const serializable = {};
+    for (const [key, list] of Object.entries(histories)) {
+      serializable[key] = list.slice(-120).map(item => {
+        if (item.kind === 'image' || item.kind === 'file') {
+          return {
+            kind: 'system',
+            text: `[历史${item.kind === 'image' ? '图片' : '文件'}] ${item.from === myUsername ? '我' : item.from} 发送了 ${item.fileName} (${fmtSize(item.fileSize)})`,
+            ts: item.ts
+          };
+        }
+        return item;
+      });
+    }
+    sessionStorage.setItem('linkflow_hist_' + myUsername, JSON.stringify(serializable));
+    if (currentChat) {
+      sessionStorage.setItem('linkflow_chat_' + myUsername, JSON.stringify(currentChat));
+    }
+  } catch (e) {}
+}
+
+function loadTabHistory(username) {
+  try {
+    const raw = sessionStorage.getItem('linkflow_hist_' + username);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const messages of Object.values(parsed)) {
+          if (!Array.isArray(messages)) continue;
+          for (const item of messages) {
+            if (item?.messageId && item.status === '发送中') {
+              item.status = '未确认';
+              item.reason = '页面刷新前未收到服务器回执';
+            }
+          }
+        }
+        histories = parsed;
+      }
+    }
+  } catch (e) {}
 }
 
 function handleJson(msg) {
@@ -949,13 +1055,27 @@ function handleJson(msg) {
     case 'login_resp':
       if (msg.ok) {
         myUsername = msg.username;
+        sessionStorage.setItem('linkflow_username', myUsername);
+        if (Object.keys(histories).length === 0) {
+          loadTabHistory(myUsername);
+        }
         document.getElementById('loginOverlay').style.display = 'none';
         document.getElementById('myName').textContent = myUsername;
         setUserAvatar(document.getElementById('myAvatar'), myUsername);
-        document.title = `${myUsername} · LinkFlow`;
+        setSelfOnlineState(true);
         sendHeartbeat();
+        clearInterval(heartbeatTimer);
         heartbeatTimer = setInterval(sendHeartbeat, 5000);
+        // 刷新后自动恢复刚才正在查看的私聊会话
+        try {
+          const savedChat = JSON.parse(sessionStorage.getItem('linkflow_chat_' + myUsername) || 'null');
+          if (savedChat && savedChat.scope === 'private' && savedChat.id && !currentChat) {
+            selectChat('private', savedChat.id);
+          }
+        } catch (e) {}
       } else {
+        sessionStorage.removeItem('linkflow_username');
+        document.getElementById('loginOverlay').style.display = 'flex';
         document.getElementById('loginError').textContent = msg.message || '登录失败';
         ws.close();
       }
@@ -965,13 +1085,37 @@ function handleJson(msg) {
       if (myUsername) signalField?.beat();
       break;
 
-    case 'online_list':
-      onlineUsers = msg.users || [];
+    case 'online_list': {
+      const nextList = msg.users || [];
+      const nextSet = new Set(nextList);
+
+      // 检测私聊对象离线/重新上线，实时在聊天窗口内提示
+      for (const oldUser of prevOnlineUsers) {
+        if (oldUser !== myUsername && !nextSet.has(oldUser)) {
+          const key = 'U:' + oldUser;
+          if (histories[key] || currentChat?.key === key) {
+            pushMessage(key, { kind: 'system', text: `用户 [${oldUser}] 已离线` });
+          }
+        }
+      }
+      for (const newUser of nextSet) {
+        if (newUser !== myUsername && !prevOnlineUsers.has(newUser) && prevOnlineUsers.size > 0) {
+          const key = 'U:' + newUser;
+          if (histories[key] || currentChat?.key === key) {
+            pushMessage(key, { kind: 'system', text: `用户 [${newUser}] 已重新上线` });
+          }
+        }
+      }
+      prevOnlineUsers = nextSet;
+      onlineUsers = nextList;
+
       for (const name of typingPeers.keys()) {
         if (!onlineUsers.includes(name)) setPeerTyping(name, false);
       }
       renderSidebar();
+      if (currentChat) updateHeader();
       break;
+    }
 
     case 'private_typing':
       setPeerTyping(msg.from, msg.typing === true);
@@ -992,9 +1136,21 @@ function handleJson(msg) {
 
     case 'group_created': {
       groups[msg.groupId] = { groupId: msg.groupId, groupName: msg.groupName, members: msg.members };
-      pushMessage('G:' + msg.groupId, { kind: 'system', text: `${msg.creator} 创建了群组「${msg.groupName}」 · 成员：${msg.members.join('、')}` });
+      const gKey = 'G:' + msg.groupId;
+      if (!msg.restored && !(histories[gKey] && histories[gKey].length > 0)) {
+        pushMessage(gKey, { kind: 'system', text: `${msg.creator} 创建了群组「${msg.groupName}」 · 成员：${msg.members.join('、')}` });
+      }
       renderSidebar();
-      if (msg.creator === myUsername) selectChat('group', msg.groupId);
+      if (!msg.restored && msg.creator === myUsername) {
+        selectChat('group', msg.groupId);
+      } else if (msg.restored) {
+        try {
+          const savedChat = JSON.parse(sessionStorage.getItem('linkflow_chat_' + myUsername) || 'null');
+          if (savedChat && savedChat.scope === 'group' && savedChat.id === msg.groupId) {
+            selectChat('group', msg.groupId);
+          }
+        } catch (e) {}
+      }
       break;
     }
 
@@ -1115,6 +1271,7 @@ function updateProgress(transferId, label, done, total, speedBps = 0, finished =
 function pushMessage(chatKey, item) {
   if (!histories[chatKey]) histories[chatKey] = [];
   histories[chatKey].push(item);
+  saveTabHistory();
   if (currentChat && currentChat.key === chatKey) {
     appendMessageDom(item);
     scrollBottom();
@@ -1181,6 +1338,7 @@ function selectChat(scope, id) {
   const key = (scope === 'private' ? 'U:' : 'G:') + id;
   if (currentChat?.key !== key) stopTyping();
   currentChat = { scope, id, key };
+  saveTabHistory();
   delete unread[key];
   document.getElementById('welcomePane').style.display = 'none';
   document.getElementById('chatPane').style.display = 'flex';
@@ -1199,10 +1357,22 @@ function updateHeader() {
   updateTypingDot();
   const av = document.getElementById('chatAvatar');
   const leaveBtn = document.getElementById('leaveGroupBtn');
+  const subEl = document.getElementById('chatSub');
   if (currentChat.scope === 'private') {
     setUserAvatar(av, currentChat.id);
     document.getElementById('chatTitle').textContent = currentChat.id;
-    document.getElementById('chatSub').textContent = '一对一定向通道 · 仅双方可见';
+    const isSelfConnected = ws && ws.readyState === WebSocket.OPEN;
+    const peerOnline = isSelfConnected && onlineUsers.includes(currentChat.id);
+    if (!isSelfConnected) {
+      subEl.textContent = '● 当前本机已离线，请点击上方重新连接';
+      subEl.classList.add('offline');
+    } else if (peerOnline) {
+      subEl.textContent = '在线 · 一对一定向通道（仅双方可见）';
+      subEl.classList.remove('offline');
+    } else {
+      subEl.textContent = '● 对方已离线（重新上线后可继续通信）';
+      subEl.classList.add('offline');
+    }
     leaveBtn.style.display = 'none';
   } else {
     const g = groups[currentChat.id];
@@ -1210,7 +1380,8 @@ function updateHeader() {
     av.textContent = '#';
     av.style.background = avatarStyle(gName);
     document.getElementById('chatTitle').textContent = gName;
-    document.getElementById('chatSub').textContent = g ? `${g.members.length} 名成员：${g.members.join('、')}` : '';
+    subEl.textContent = g ? `${g.members.length} 名成员：${g.members.join('、')}` : '';
+    subEl.classList.remove('offline');
     leaveBtn.style.display = 'inline-block';
   }
 }
@@ -1374,6 +1545,7 @@ function settlePrivateText(id, status, reason) {
   clearTimeout(pending.timer);
   pending.item.status = status;
   pending.item.reason = reason;
+  saveTabHistory();
   const element = document.getElementById('private-status-' + id);
   if (element) renderPrivateStatus(element, pending.item);
   return true;
@@ -1624,8 +1796,57 @@ document.getElementById('imgPreviewCopy').onclick = () => {
 };
 
 // 按钮与快捷键绑定
-document.getElementById('loginBtn').onclick = connectAndLogin;
-document.getElementById('usernameInput').addEventListener('keydown', e => { if (e.key === 'Enter') connectAndLogin(); });
+document.getElementById('loginBtn').onclick = () => connectAndLogin(false);
+document.getElementById('usernameInput').addEventListener('keydown', e => { if (e.key === 'Enter') connectAndLogin(false); });
+document.getElementById('reconnectBtn').onclick = () => {
+  if (myUsername) {
+    document.getElementById('usernameInput').value = myUsername;
+    connectAndLogin(true);
+  }
+};
+document.getElementById('logoutBtn').onclick = () => {
+  manualLogout = true;
+  if (myUsername) {
+    sessionStorage.removeItem('linkflow_hist_' + myUsername);
+    sessionStorage.removeItem('linkflow_chat_' + myUsername);
+  }
+  sessionStorage.removeItem('linkflow_username');
+  clearInterval(heartbeatTimer);
+  if (ws) { try { ws.close(); } catch (e) {} }
+  myUsername = '';
+  histories = {};
+  onlineUsers = [];
+  prevOnlineUsers = new Set();
+  groups = {};
+  currentChat = null;
+  document.getElementById('offlineBanner').style.display = 'none';
+  document.getElementById('chatPane').style.display = 'none';
+  document.getElementById('welcomePane').style.display = 'flex';
+  document.getElementById('loginError').textContent = '';
+  document.getElementById('loginOverlay').style.display = 'flex';
+  document.getElementById('usernameInput').focus();
+};
+
+// 监听浏览器断网 / 恢复网络事件
+window.addEventListener('offline', () => {
+  if (myUsername) {
+    setSelfOnlineState(false, '已离线 · 本地网络断开');
+    if (currentChat) updateHeader();
+  }
+});
+window.addEventListener('online', () => {
+  if (myUsername && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    document.getElementById('usernameInput').value = myUsername;
+    connectAndLogin(true);
+  }
+});
+
+// 刷新页面时自动恢复本标签页的登录昵称（sessionStorage 按标签页隔离，多开测试互不冲突）
+const savedSessionUser = sessionStorage.getItem('linkflow_username');
+if (savedSessionUser) {
+  document.getElementById('usernameInput').value = savedSessionUser;
+  connectAndLogin(true);
+}
 document.getElementById('sendBtn').onclick = sendCurrentText;
 const messageInput = document.getElementById('msgInput');
 messageInput.addEventListener('input', handleTypingInput);
