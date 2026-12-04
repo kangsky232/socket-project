@@ -30,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 纯 Java Socket (ServerSocket + Socket) 实现的 HTTP + RFC 6455 WebSocket 多人聊天服务器。
@@ -51,24 +52,32 @@ public class WebSocketChatServer {
         final String targetId;
         final String fileName;
         final boolean isImage;
+        final long fileSize;
+        final AtomicLong forwardedBytes = new AtomicLong(0);
 
-        TransferRoute(String sender, String scope, String targetId, String fileName, boolean isImage) {
+        TransferRoute(String sender, String scope, String targetId, String fileName, boolean isImage, long fileSize) {
             this.sender = sender;
             this.scope = scope;
             this.targetId = targetId;
             this.fileName = fileName;
             this.isImage = isImage;
+            this.fileSize = fileSize;
         }
     }
 
     private final int port;
     private final File webRoot;
+    private final long startedAtMillis = System.currentTimeMillis();
     private final Map<String, WsSession> onlineClients = new ConcurrentHashMap<>();
     private final Set<WsSession> monitorSessions = ConcurrentHashMap.newKeySet();
     private final Map<String, GroupInfo> groups = new ConcurrentHashMap<>();
     private final Map<String, TransferRoute> transferRoutes = new ConcurrentHashMap<>();
     private final List<String> recentLogs = new CopyOnWriteArrayList<>();
     private final AtomicInteger groupIdSeq = new AtomicInteger(1000);
+    private final AtomicLong privateMsgCount = new AtomicLong(0);
+    private final AtomicLong groupMsgCount = new AtomicLong(0);
+    private final AtomicLong fileTransferCount = new AtomicLong(0);
+    private final AtomicLong totalBytesForwarded = new AtomicLong(0);
 
     private ServerSocket serverSocket;
     private ExecutorService pool;
@@ -317,7 +326,9 @@ public class WebSocketChatServer {
                 }
                 String outJson = SimpleJson.obj("type", "private_text", "from", sender, "to", to, "text", text, "ts", ts);
                 safeSendText(target, outJson);
+                privateMsgCount.incrementAndGet();
                 log("[私聊] " + sender + " -> " + to + " (" + text.length() + "字)");
+                broadcastMonitorState();
                 break;
             }
             case "group_create": {
@@ -377,7 +388,9 @@ public class WebSocketChatServer {
                         }
                     }
                 }
+                groupMsgCount.incrementAndGet();
                 log("[群聊:" + groupId + "] " + sender + " -> " + (group.size() - 1) + "人 (" + text.length() + "字)");
+                broadcastMonitorState();
                 break;
             }
             case "group_leave": {
@@ -407,7 +420,7 @@ public class WebSocketChatServer {
                 if (!validateRoute(session, scope, targetId)) {
                     return;
                 }
-                transferRoutes.put(transferId, new TransferRoute(sender, scope, targetId, fileName, isImage));
+                transferRoutes.put(transferId, new TransferRoute(sender, scope, targetId, fileName, isImage, fileSize));
                 String outJson = SimpleJson.obj(
                         "type", "file_meta",
                         "transferId", transferId,
@@ -424,6 +437,7 @@ public class WebSocketChatServer {
                 forwardTextByRoute(sender, scope, targetId, outJson);
                 log("[" + (isImage ? "图片" : "文件") + "开始] " + sender + " -> " + scope + ":" + targetId
                         + " | " + fileName + " (" + fileSize + "B, " + totalChunks + "片)");
+                broadcastMonitorState();
                 break;
             }
             case "file_complete": {
@@ -438,7 +452,9 @@ public class WebSocketChatServer {
                             "from", sender
                     );
                     forwardTextByRoute(sender, route.scope, route.targetId, outJson);
+                    fileTransferCount.incrementAndGet();
                     log("[传输完成] " + sender + " -> " + route.scope + ":" + route.targetId + " | " + route.fileName);
+                    broadcastMonitorState();
                 }
                 break;
             }
@@ -448,6 +464,7 @@ public class WebSocketChatServer {
                 if (route != null && route.sender.equals(sender)) {
                     String outJson = SimpleJson.obj("type", "file_cancel", "transferId", transferId, "reason", str(msg.get("reason")));
                     forwardTextByRoute(sender, route.scope, route.targetId, outJson);
+                    broadcastMonitorState();
                 }
                 break;
             }
@@ -475,10 +492,16 @@ public class WebSocketChatServer {
             return;
         }
 
+        int chunkBytes = payload.length - (2 + idLen + 4);
+        if (chunkBytes > 0) {
+            route.forwardedBytes.addAndGet(chunkBytes);
+        }
+
         if ("private".equals(route.scope)) {
             WsSession target = onlineClients.get(route.targetId);
             if (target != null) {
                 safeSendBinary(target, payload);
+                totalBytesForwarded.addAndGet(Math.max(0, chunkBytes));
             }
         } else if ("group".equals(route.scope)) {
             GroupInfo group = groups.get(route.targetId);
@@ -488,6 +511,7 @@ public class WebSocketChatServer {
                         WsSession target = onlineClients.get(member);
                         if (target != null) {
                             safeSendBinary(target, payload);
+                            totalBytesForwarded.addAndGet(Math.max(0, chunkBytes));
                         }
                     }
                 }
@@ -544,6 +568,7 @@ public class WebSocketChatServer {
                 cleanupSession(s);
             }
         }
+        broadcastMonitorState();
     }
 
     private void cleanupSession(WsSession session) {
@@ -618,6 +643,7 @@ public class WebSocketChatServer {
     }
 
     private String buildMonitorStateJson() {
+        long now = System.currentTimeMillis();
         List<Map<String, Object>> clientList = new ArrayList<>();
         for (WsSession s : onlineClients.values()) {
             Map<String, Object> item = new HashMap<>();
@@ -625,6 +651,7 @@ public class WebSocketChatServer {
             item.put("address", s.getRemoteAddress());
             item.put("loginTime", s.getLoginTimeText());
             item.put("lastActive", s.getLastActiveTimeText());
+            item.put("idleMs", Math.max(0L, now - s.getLastActiveTimeMillis()));
             clientList.add(item);
         }
         List<Map<String, Object>> groupList = new ArrayList<>();
@@ -636,7 +663,39 @@ public class WebSocketChatServer {
             item.put("members", g.getMembersSnapshot());
             groupList.add(item);
         }
-        return SimpleJson.obj("type", "monitor_state", "port", port, "clients", clientList, "groups", groupList);
+        List<Map<String, Object>> transferList = new ArrayList<>();
+        for (Map.Entry<String, TransferRoute> e : transferRoutes.entrySet()) {
+            TransferRoute tr = e.getValue();
+            Map<String, Object> item = new HashMap<>();
+            item.put("transferId", e.getKey());
+            item.put("sender", tr.sender);
+            item.put("scope", tr.scope);
+            item.put("targetId", tr.targetId);
+            item.put("fileName", tr.fileName);
+            item.put("isImage", tr.isImage);
+            item.put("fileSize", tr.fileSize);
+            item.put("forwardedBytes", tr.forwardedBytes.get());
+            transferList.add(item);
+        }
+        Runtime rt = Runtime.getRuntime();
+        long memUsedMB = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+        long memMaxMB = rt.maxMemory() / (1024 * 1024);
+        return SimpleJson.obj(
+                "type", "monitor_state",
+                "port", port,
+                "startedAt", startedAtMillis,
+                "heartbeatTimeoutSec", HEARTBEAT_TIMEOUT_MS / 1000L,
+                "monitorCount", monitorSessions.size(),
+                "privateMsgCount", privateMsgCount.get(),
+                "groupMsgCount", groupMsgCount.get(),
+                "fileTransferCount", fileTransferCount.get(),
+                "totalBytesForwarded", totalBytesForwarded.get(),
+                "memoryUsedMB", memUsedMB,
+                "memoryMaxMB", memMaxMB,
+                "clients", clientList,
+                "groups", groupList,
+                "activeTransfers", transferList
+        );
     }
 
     private void log(String message) {

@@ -1,153 +1,683 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LinkFlow · 服务端实时监控台</title>
 <style>
+  :root {
+    --page-bg: #f3f7f5;
+    --shell-bg: #e9f4ed;
+    --surface: rgba(255, 255, 255, 0.78);
+    --surface-solid: #ffffff;
+    --surface-2: rgba(241, 245, 249, 0.82);
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --text: #0f172a;
+    --text-2: #475569;
+    --muted: #52637b;
+    --accent: #315c9b;
+    --accent-2: #4483bd;
+    --accent-soft: rgba(68, 113, 191, 0.12);
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.14);
+    --amber: #d97706;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.12);
+    --purple: #7c3aed;
+    --purple-soft: rgba(124, 58, 237, 0.12);
+    --glass: rgba(249, 252, 255, 0.68);
+    --glass-edge: rgba(255, 255, 255, 0.88);
+    --log-bg: rgba(15, 23, 42, 0.92);
+    --chat-background:
+      linear-gradient(rgba(252, 255, 251, 0.48), rgba(252, 255, 251, 0.56)),
+      url('./chat-background.png') center 53% / cover no-repeat;
+    --shell-shadow: 0 20px 60px rgba(15, 23, 42, 0.08), 0 2px 10px rgba(15, 23, 42, 0.04);
+  }
+
+  [data-theme="dark"] {
+    --page-bg: #060910;
+    --shell-bg: #0a101c;
+    --surface: rgba(22, 31, 51, 0.78);
+    --surface-solid: #161f33;
+    --surface-2: rgba(30, 41, 59, 0.82);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --text: #f1f5f9;
+    --text-2: #cbd5e1;
+    --muted: #94a3b8;
+    --accent: #6366f1;
+    --accent-2: #818cf8;
+    --accent-soft: rgba(99, 102, 241, 0.18);
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.16);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.16);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.16);
+    --purple: #c084fc;
+    --purple-soft: rgba(192, 132, 252, 0.16);
+    --glass: rgba(17, 26, 44, 0.76);
+    --glass-edge: rgba(221, 234, 255, 0.11);
+    --log-bg: rgba(5, 8, 17, 0.90);
+    --chat-background:
+      radial-gradient(ellipse at 97% 10%, rgba(217, 119, 87, 0.11), transparent 43%),
+      radial-gradient(ellipse at 44% 43%, rgba(129, 148, 203, 0.06), transparent 64%),
+      radial-gradient(ellipse at 16% 0%, rgba(117, 76, 197, 0.16), transparent 56%),
+      radial-gradient(ellipse at 92% 94%, rgba(49, 103, 196, 0.22), transparent 69%);
+    --shell-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  }
+
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
   body {
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: #090d16; color: #e2e8f0;
-    min-height: 100vh; padding: 28px 32px;
-    background-image: radial-gradient(circle at 12% 10%, rgba(79,70,229,0.16), transparent 36%),
-                      radial-gradient(circle at 88% 85%, rgba(16,185,129,0.12), transparent 36%);
+    background: var(--page-bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 18px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    transition: background .25s ease, color .25s ease;
   }
-  .wrap { max-width: 1200px; margin: 0 auto; }
-  .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand-icon {
-    width: 38px; height: 38px; border-radius: 11px;
-    background: linear-gradient(135deg, #4f46e5, #06b6d4);
-    display: flex; align-items: center; justify-content: center; color: #fff;
+
+  .shell {
+    width: 100%;
+    max-width: 1340px;
+    min-height: calc(100vh - 36px);
+    background: var(--chat-background), var(--shell-bg);
+    border: 1px solid var(--glass-edge);
+    border-radius: 24px;
+    box-shadow: var(--shell-shadow);
+    padding: 22px 24px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
   }
-  .top h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.3px; }
-  .top p { font-size: 12px; color: #64748b; margin-top: 2px; }
-  .pill {
+
+  /* 顶部栏 */
+  .topbar {
+    background: var(--glass);
+    backdrop-filter: blur(20px) saturate(120%);
+    -webkit-backdrop-filter: blur(20px) saturate(120%);
+    border: 1px solid var(--glass-edge);
+    border-radius: 18px;
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+  }
+  .brand { display: flex; align-items: center; gap: 13px; }
+  .brand-mark {
+    width: 42px; height: 42px; border-radius: 13px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; box-shadow: 0 10px 22px rgba(49, 92, 155, 0.25);
+    flex-shrink: 0;
+  }
+  .brand h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; }
+  .brand p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .status-pill {
     display: inline-flex; align-items: center; gap: 7px;
-    background: rgba(16,185,129,0.14); color: #34d399; border: 1px solid rgba(16,185,129,0.28);
-    padding: 6px 14px; border-radius: 99px; font-size: 12px; font-weight: 600;
+    background: var(--green-soft); color: var(--green);
+    padding: 6px 13px; border-radius: 99px; font-size: 12px; font-weight: 600;
   }
-  .pulse { width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52,211,153,0.22); }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
-  .stat {
-    background: rgba(22, 31, 51, 0.78); backdrop-filter: blur(12px);
-    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 18px 20px;
+  .status-pill.offline { background: var(--danger-soft); color: var(--danger); }
+  .pulse {
+    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22);
+    animation: pulseGlow 2s infinite;
   }
-  .stat .label { font-size: 12px; color: #94a3b8; font-weight: 500; }
-  .stat .val { font-size: 28px; font-weight: 800; margin-top: 6px; color: #f8fafc; letter-spacing: -0.5px; }
-  .stat .val.accent { color: #818cf8; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+  @keyframes pulseGlow {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.88); }
+  }
+  .uptime-pill {
+    font-size: 12px; font-weight: 600; color: var(--text-2);
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 99px;
+    font-variant-numeric: tabular-nums;
+  }
+  .btn-nav {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: #fff; text-decoration: none; font-size: 12.5px; font-weight: 600;
+    padding: 7px 14px; border-radius: 10px;
+    box-shadow: 0 6px 16px rgba(49, 92, 155, 0.22);
+    transition: transform .15s, opacity .15s;
+  }
+  .btn-nav:hover { opacity: 0.92; transform: translateY(-1px); }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all .15s;
+  }
+  .icon-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  /* 5 列 KPI 指标卡片 */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .kpi-card {
+    background: var(--glass);
+    backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    border: 1px solid var(--glass-edge);
+    border-radius: 18px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    transition: transform .16s ease;
+  }
+  .kpi-card:hover { transform: translateY(-2px); }
+  .kpi-head { display: flex; align-items: center; justify-content: space-between; }
+  .kpi-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .kpi-icon {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .kpi-val {
+    font-size: 26px; font-weight: 800; letter-spacing: -0.6px;
+    color: var(--text); font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 中部 2 列面板 */
+  .mid-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 16px;
+    align-items: stretch;
+  }
+  .right-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
   .panel {
-    background: rgba(22, 31, 51, 0.78); backdrop-filter: blur(12px);
-    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 18px 20px;
+    background: var(--glass);
+    backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    border: 1px solid var(--glass-edge);
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.04);
+    min-width: 0;
   }
-  .panel h2 { font-size: 13px; font-weight: 700; color: #cbd5e1; margin-bottom: 12px; letter-spacing: .3px; }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .panel-title {
+    font-size: 14px; font-weight: 700; color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    overflow-y: auto;
+    max-height: 280px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.06); }
-  th { color: #64748b; font-size: 11.5px; font-weight: 600; text-transform: uppercase; }
-  .tag {
-    display: inline-block; background: rgba(99,102,241,0.16); color: #a5b4fc;
-    padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600;
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
   }
+  tr:last-child td { border-bottom: none; }
+  th {
+    position: sticky; top: 0; z-index: 1;
+    background: var(--surface-solid);
+    color: var(--muted); font-size: 11.5px; font-weight: 700;
+    letter-spacing: .3px;
+  }
+  .user-cell { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+  .avatar-xs {
+    width: 26px; height: 26px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 11px; font-weight: 700;
+  }
+  .avatar-xs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; color: var(--text-2); }
+  .hb-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
+  }
+  .hb-ok { background: var(--green-soft); color: var(--green); }
+  .hb-warn { background: var(--amber-soft); color: var(--amber); }
+
+  .member-chips { display: flex; flex-wrap: wrap; gap: 5px; white-space: normal; }
+  .m-chip {
+    font-size: 11.5px; padding: 2px 8px; border-radius: 7px;
+    background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border);
+  }
+  .empty-row {
+    text-align: center; color: var(--muted); padding: 24px 12px !important; font-size: 12.5px;
+  }
+
+  /* 正在进行的分片传输卡片 */
+  .transfer-list { display: flex; flex-direction: column; gap: 8px; }
+  .transfer-item {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .transfer-top { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; gap: 8px; }
+  .transfer-track { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+  .transfer-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 99px; transition: width .2s; }
+  .empty-box {
+    background: var(--surface); border: 1px dashed var(--border-strong);
+    border-radius: 12px; padding: 16px; text-align: center;
+    font-size: 12.5px; color: var(--muted);
+  }
+
+  /* 底部日志控制台 */
+  .log-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .filter-pill {
+    background: var(--surface); color: var(--text-2);
+    border: 1px solid var(--border); border-radius: 99px;
+    padding: 4px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: all .15s;
+  }
+  .filter-pill:hover { border-color: var(--accent); color: var(--accent); }
+  .filter-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .log-search {
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 99px;
+    padding: 4px 12px; font-size: 12px; outline: none; width: 170px;
+  }
+  .log-search:focus { border-color: var(--accent); }
+  .btn-clear {
+    background: var(--danger-soft); color: var(--danger);
+    border: none; border-radius: 99px; padding: 5px 11px;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+
   #logBox {
-    height: 240px; overflow-y: auto; background: #050811;
-    border: 1px solid rgba(255,255,255,0.06); border-radius: 12px;
-    padding: 14px 16px; font-family: "JetBrains Mono", Consolas, monospace;
-    font-size: 12px; line-height: 1.75; color: #94a3b8;
+    height: 240px;
+    overflow-y: auto;
+    background: var(--log-bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 14px 16px;
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.75;
+    color: #cbd5e1;
   }
-  .log-line { white-space: pre-wrap; }
+  .log-line { white-space: pre-wrap; word-break: break-all; }
   .log-priv { color: #38bdf8; }
   .log-grp { color: #c084fc; }
   .log-file { color: #fbbf24; }
   .log-sys { color: #34d399; }
+  .log-warn { color: #f87171; }
+
+  @media (max-width: 1120px) {
+    .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .mid-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 680px) {
+    body { padding: 8px; }
+    .shell { padding: 14px; border-radius: 18px; }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="top">
+<div class="shell">
+  <!-- 顶部导航栏 -->
+  <header class="topbar">
     <div class="brand">
-      <div class="brand-icon">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <div class="brand-mark">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path>
         </svg>
       </div>
       <div>
-        <h1>LinkFlow 中心转发服务器监控台</h1>
-        <p>原生 Java ServerSocket · 定向路由与心跳看门狗实时视图</p>
+        <h1>LinkFlow · 中心转发服务器监控台</h1>
+        <p>原生 Java ServerSocket · 定向路由、分片传输与双层心跳看门狗实时视图</p>
       </div>
     </div>
-    <span class="pill" id="connStatus"><span class="pulse"></span>正在连接...</span>
-  </div>
-
-  <div class="stats">
-    <div class="stat"><div class="label">当前在线用户</div><div class="val accent" id="sClients">0</div></div>
-    <div class="stat"><div class="label">当前活跃群组</div><div class="val" id="sGroups">0</div></div>
-    <div class="stat"><div class="label">TCP 监听端口</div><div class="val" id="sPort">8080</div></div>
-  </div>
-
-  <div class="grid">
-    <div class="panel">
-      <h2>在线用户列表（断网/关页自动剔除）</h2>
-      <table>
-        <thead><tr><th>用户名</th><th>客户端 IP:Port</th><th>上线</th><th>最近心跳</th></tr></thead>
-        <tbody id="clientBody"></tbody>
-      </table>
+    <div class="top-right">
+      <span class="status-pill" id="connStatus"><span class="pulse"></span>正在连接...</span>
+      <span class="uptime-pill" id="uptimePill">已运行 00:00:00</span>
+      <button class="icon-btn" id="themeToggleBtn" title="切换浅色 / 深色主题">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>
+      </button>
+      <a class="btn-nav" href="/">进入聊天室</a>
     </div>
-    <div class="panel">
-      <h2>活跃群组（严格定向转发）</h2>
-      <table>
-        <thead><tr><th>ID</th><th>群名称</th><th>创建者</th><th>在线成员</th></tr></thead>
-        <tbody id="groupBody"></tbody>
-      </table>
-    </div>
-  </div>
+  </header>
 
-  <div class="panel">
-    <h2>实时协议转发与心跳日志</h2>
+  <!-- 5 个核心 KPI 指标卡片 -->
+  <section class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">当前在线用户</span>
+        <span class="kpi-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg></span>
+      </div>
+      <div class="kpi-val" id="sClients">0</div>
+      <div class="kpi-sub" id="sHeartbeat">心跳超时剔除阈值：15s</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">当前活跃群组</span>
+        <span class="kpi-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+      </div>
+      <div class="kpi-val" id="sGroups">0</div>
+      <div class="kpi-sub" id="sGroupMembers">群组成员总计：0 人次</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">累计转发消息</span>
+        <span class="kpi-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+      </div>
+      <div class="kpi-val" id="sTotalMsgs">0</div>
+      <div class="kpi-sub" id="sMsgSplit">私聊 0 条 · 群聊 0 条</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">累计转发文件流量</span>
+        <span class="kpi-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+      </div>
+      <div class="kpi-val" id="sBytes">0 B</div>
+      <div class="kpi-sub" id="sFileCount">已完成图片/文件传输：0 次</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">TCP 监听端口与内存</span>
+        <span class="kpi-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/></svg></span>
+      </div>
+      <div class="kpi-val" id="sPort">8080</div>
+      <div class="kpi-sub" id="sMem">JVM 内存：- MB · 监控端 1</div>
+    </div>
+  </section>
+
+  <!-- 中部数据区：左在线用户，右活跃群组 + 实时分片传输 -->
+  <section class="mid-grid">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">实时在线用户列表 <span class="panel-badge" id="onlineBadge">0 人在线</span></div>
+        <span style="font-size:11.5px;color:var(--muted);">断网 / 关页自动剔除</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>用户</th>
+              <th>客户端地址 (IP:Port)</th>
+              <th>上线时间</th>
+              <th>心跳状态</th>
+            </tr>
+          </thead>
+          <tbody id="clientBody">
+            <tr><td colspan="4" class="empty-row">暂无在线用户</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="right-stack">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">活跃群组（严格定向转发） <span class="panel-badge" id="groupBadge">0 个群</span></div>
+          <span style="font-size:11.5px;color:var(--muted);">仅向群内成员转发</span>
+        </div>
+        <div class="table-wrap" style="max-height:165px;">
+          <table>
+            <thead>
+              <tr>
+                <th>群ID</th>
+                <th>群名称</th>
+                <th>创建者</th>
+                <th>在线成员</th>
+              </tr>
+            </thead>
+            <tbody id="groupBody">
+              <tr><td colspan="4" class="empty-row">暂无活跃群组</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">实时文件/大图片分片流 <span class="panel-badge" id="transferBadge">0 进行中</span></div>
+          <span style="font-size:11.5px;color:var(--muted);">64KB 零缓存流式转发</span>
+        </div>
+        <div class="transfer-list" id="transferList">
+          <div class="empty-box">当前无进行中的文件或大图片传输</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 底部实时协议日志 -->
+  <section class="panel">
+    <div class="panel-head">
+      <div class="panel-title">实时协议转发与心跳日志 <span class="panel-badge" id="logCountBadge">0 条</span></div>
+      <div class="log-controls">
+        <button class="filter-pill active" data-filter="all">全部</button>
+        <button class="filter-pill" data-filter="priv">私聊</button>
+        <button class="filter-pill" data-filter="grp">群聊</button>
+        <button class="filter-pill" data-filter="file">图片/文件</button>
+        <button class="filter-pill" data-filter="sys">上下线/心跳</button>
+        <input class="log-search" id="logSearch" type="text" placeholder="搜索关键词..." />
+        <button class="btn-clear" id="clearLogBtn">清屏</button>
+      </div>
+    </div>
     <div id="logBox"></div>
-  </div>
+  </section>
 </div>
 
 <script>
-const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-const ws = new WebSocket(`${proto}//${location.host}/ws/monitor`);
-ws.onopen = () => {
-  document.getElementById('connStatus').innerHTML = '<span class="pulse"></span>服务端运行中';
+const USER_AVATAR_COUNT = 6;
+const AVATAR_GRADIENTS = [
+  'linear-gradient(135deg, #4f46e5, #06b6d4)',
+  'linear-gradient(135deg, #ec4899, #f97316)',
+  'linear-gradient(135deg, #10b981, #0ea5e9)',
+  'linear-gradient(135deg, #8b5cf6, #ec4899)',
+  'linear-gradient(135deg, #f59e0b, #ef4444)',
+  'linear-gradient(135deg, #14b8a6, #6366f1)'
+];
+
+let serverStartedAt = null;
+let allLogs = [];
+let currentFilter = 'all';
+let searchKeyword = '';
+
+// 同步 LinkFlow 浅色/深色主题
+const savedTheme = localStorage.getItem('linkflow_theme');
+if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
+document.getElementById('themeToggleBtn').onclick = () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('linkflow_theme', next);
 };
-ws.onclose = () => {
-  const el = document.getElementById('connStatus');
-  el.textContent = '● 监控连接已断开';
-  el.style.background = 'rgba(239,68,68,0.16)';
-  el.style.color = '#f87171';
-};
-ws.onmessage = (ev) => {
-  const msg = JSON.parse(ev.data);
-  if (msg.type === 'monitor_state') {
-    document.getElementById('sPort').textContent = msg.port;
-    document.getElementById('sClients').textContent = msg.clients.length;
-    document.getElementById('sGroups').textContent = msg.groups.length;
-    document.getElementById('clientBody').innerHTML = msg.clients.map(c =>
-      `<tr><td><span class="tag">${esc(c.username)}</span></td><td>${esc(c.address)}</td><td>${esc(c.loginTime)}</td><td>${esc(c.lastActive)}</td></tr>`
-    ).join('') || '<tr><td colspan="4" style="color:#64748b">暂无在线用户</td></tr>';
-    document.getElementById('groupBody').innerHTML = msg.groups.map(g =>
-      `<tr><td>${esc(g.groupId)}</td><td><b>${esc(g.groupName)}</b></td><td>${esc(g.creator)}</td><td>${esc(g.members.join('、'))}</td></tr>`
-    ).join('') || '<tr><td colspan="4" style="color:#64748b">暂无活跃群组</td></tr>';
-  } else if (msg.type === 'monitor_log') {
-    const box = document.getElementById('logBox');
-    const div = document.createElement('div');
-    let cls = 'log-line';
-    if (msg.line.includes('[私聊]')) cls += ' log-priv';
-    else if (msg.line.includes('[群聊') || msg.line.includes('[建群]')) cls += ' log-grp';
-    else if (msg.line.includes('[文件') || msg.line.includes('[图片') || msg.line.includes('[传输')) cls += ' log-file';
-    else if (msg.line.includes('上线') || msg.line.includes('启动')) cls += ' log-sys';
-    div.className = cls;
-    div.textContent = msg.line;
-    box.appendChild(div);
-    box.scrollTop = box.scrollHeight;
-  }
-};
-function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function avatarIndex(name, count) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  return Math.abs(hash) % count;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function fmtBytes(b) {
+  if (!b || b < 1024) return (b || 0) + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + ' MB';
+  return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+function classifyLog(line) {
+  if (line.includes('[私聊]')) return { cat: 'priv', cls: 'log-priv' };
+  if (line.includes('[群聊') || line.includes('[建群]') || line.includes('[退群]')) return { cat: 'grp', cls: 'log-grp' };
+  if (line.includes('[文件') || line.includes('[图片') || line.includes('[传输')) return { cat: 'file', cls: 'log-file' };
+  if (line.includes('超时') || line.includes('异常') || line.includes('断开')) return { cat: 'sys', cls: 'log-warn' };
+  return { cat: 'sys', cls: 'log-sys' };
+}
+
+function renderLogs() {
+  const box = document.getElementById('logBox');
+  const kw = searchKeyword.toLowerCase();
+  const filtered = allLogs.filter(item => {
+    if (currentFilter !== 'all' && item.cat !== currentFilter) return false;
+    if (kw && !item.line.toLowerCase().includes(kw)) return false;
+    return true;
+  });
+  document.getElementById('logCountBadge').textContent = `${filtered.length} 条`;
+  box.innerHTML = filtered.map(item => `<div class="log-line ${item.cls}">${esc(item.line)}</div>`).join('')
+    || '<div style="color:#64748b;text-align:center;padding:30px 0;">暂无匹配的协议日志</div>';
+  box.scrollTop = box.scrollHeight;
+}
+
+document.querySelectorAll('.filter-pill').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.filter-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFilter = btn.dataset.filter;
+    renderLogs();
+  };
+});
+document.getElementById('logSearch').oninput = e => { searchKeyword = e.target.value.trim(); renderLogs(); };
+document.getElementById('clearLogBtn').onclick = () => { allLogs = []; renderLogs(); };
+
+setInterval(() => {
+  if (!serverStartedAt) return;
+  const sec = Math.max(0, Math.floor((Date.now() - serverStartedAt) / 1000));
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  document.getElementById('uptimePill').textContent = `已运行 ${h}:${m}:${s}`;
+}, 1000);
+
+function connectMonitor() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/monitor`);
+  const statusEl = document.getElementById('connStatus');
+
+  ws.onopen = () => {
+    statusEl.className = 'status-pill';
+    statusEl.innerHTML = '<span class="pulse"></span>服务端运行中';
+  };
+  ws.onclose = () => {
+    statusEl.className = 'status-pill offline';
+    statusEl.textContent = '● 监控断开，3秒后重连...';
+    setTimeout(connectMonitor, 3000);
+  };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'monitor_state') {
+      if (msg.startedAt) serverStartedAt = msg.startedAt;
+      const clients = msg.clients || [];
+      const groups = msg.groups || [];
+      const transfers = msg.activeTransfers || [];
+      const privCount = msg.privateMsgCount || 0;
+      const grpCount = msg.groupMsgCount || 0;
+
+      document.getElementById('sClients').textContent = clients.length;
+      document.getElementById('sHeartbeat').textContent = `心跳超时剔除阈值：${msg.heartbeatTimeoutSec || 15}s`;
+      document.getElementById('sGroups').textContent = groups.length;
+      const totalMembers = groups.reduce((acc, g) => acc + (g.members ? g.members.length : 0), 0);
+      document.getElementById('sGroupMembers').textContent = `群组成员总计：${totalMembers} 人次`;
+      document.getElementById('sTotalMsgs').textContent = privCount + grpCount;
+      document.getElementById('sMsgSplit').textContent = `私聊 ${privCount} 条 · 群聊 ${grpCount} 条`;
+      document.getElementById('sBytes').textContent = fmtBytes(msg.totalBytesForwarded || 0);
+      document.getElementById('sFileCount').textContent = `已完成图片/文件传输：${msg.fileTransferCount || 0} 次`;
+      document.getElementById('sPort').textContent = ':' + msg.port;
+      document.getElementById('sMem').textContent = `JVM ${msg.memoryUsedMB ?? '-'} / ${msg.memoryMaxMB ?? '-'} MB · 监控端 ${msg.monitorCount || 1}`;
+
+      document.getElementById('onlineBadge').textContent = `${clients.length} 人在线`;
+      document.getElementById('groupBadge').textContent = `${groups.length} 个群`;
+      document.getElementById('transferBadge').textContent = `${transfers.length} 进行中`;
+
+      document.getElementById('clientBody').innerHTML = clients.map(c => {
+        const idleSec = Math.floor((c.idleMs || 0) / 1000);
+        const hbCls = idleSec >= 10 ? 'hb-warn' : 'hb-ok';
+        const hbText = idleSec <= 1 ? '刚刚活跃' : `${idleSec}s 前`;
+        const avIdx = avatarIndex(c.username, USER_AVATAR_COUNT) + 1;
+        const grad = AVATAR_GRADIENTS[avatarIndex(c.username, AVATAR_GRADIENTS.length)];
+        return `<tr>
+          <td>
+            <div class="user-cell">
+              <span class="avatar-xs" style="background:${grad}"><img src="./avatars/cat-${avIdx}.png" alt=""></span>
+              <span>${esc(c.username)}</span>
+            </div>
+          </td>
+          <td class="mono">${esc(c.address)}</td>
+          <td class="mono">${esc(c.loginTime)}</td>
+          <td><span class="hb-chip ${hbCls}">${esc(c.lastActive)} · ${hbText}</span></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="4" class="empty-row">暂无在线用户</td></tr>';
+
+      document.getElementById('groupBody').innerHTML = groups.map(g => `<tr>
+        <td class="mono"><b>${esc(g.groupId)}</b></td>
+        <td><b>${esc(g.groupName)}</b></td>
+        <td>${esc(g.creator)}</td>
+        <td><div class="member-chips">${(g.members || []).map(m => `<span class="m-chip">${esc(m)}</span>`).join('')}</div></td>
+      </tr>`).join('') || '<tr><td colspan="4" class="empty-row">暂无活跃群组</td></tr>';
+
+      const tList = document.getElementById('transferList');
+      if (transfers.length === 0) {
+        tList.innerHTML = '<div class="empty-box">当前无进行中的文件或大图片传输</div>';
+      } else {
+        tList.innerHTML = transfers.map(t => {
+          const pct = t.fileSize > 0 ? Math.min(100, Math.round((t.forwardedBytes / t.fileSize) * 100)) : 100;
+          const kind = t.isImage ? '图片' : '文件';
+          const dest = t.scope === 'private' ? `私聊 ${t.targetId}` : `群聊 ${t.targetId}`;
+          return `<div class="transfer-item">
+            <div class="transfer-top">
+              <span><b>${esc(t.sender)}</b> → ${esc(dest)} · [${kind}] ${esc(t.fileName)}</span>
+              <span class="mono">${fmtBytes(t.forwardedBytes)} / ${fmtBytes(t.fileSize)} (${pct}%)</span>
+            </div>
+            <div class="transfer-track"><div class="transfer-fill" style="width:${pct}%"></div></div>
+          </div>`;
+        }).join('');
+      }
+    } else if (msg.type === 'monitor_log') {
+      const info = classifyLog(msg.line);
+      allLogs.push({ line: msg.line, cat: info.cat, cls: info.cls });
+      if (allLogs.length > 300) allLogs.shift();
+      renderLogs();
+    }
+  };
+}
+
+connectMonitor();
 </script>
 </body>
 </html>
