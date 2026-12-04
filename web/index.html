@@ -530,6 +530,7 @@
     .tool-btn, #sendBtn { padding-inline: 4px; white-space: nowrap; }
     .send-hint { display: none; }
   }
+  .private-status-warning { color: inherit; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -732,7 +733,10 @@ let currentChat = null;
 const typingPeers = new Map();
 let typingIdleTimer = null;
 let lastTypingNotice = -Infinity;
-let incomingFiles = {};
+const pendingPrivateTexts = new Map();
+const incomingFiles = new Map();
+const outgoingFiles = new Map();
+let progressTransferId = null;
 let heartbeatTimer = null;
 let hideProgressTimer = null;
 let copiedAttachment = null; // { file: File, isImage: boolean }
@@ -985,6 +989,12 @@ function connectAndLogin(isAuto = false) {
     typingPeers.forEach(timer => clearTimeout(timer));
     typingPeers.clear();
     updateTypingDot();
+    for (const id of pendingPrivateTexts.keys()) {
+      settlePrivateText(id, '未确认', '连接已断开，未收到服务器回执');
+    }
+    incomingFiles.clear();
+    outgoingFiles.clear();
+    clearTransferProgress(progressTransferId);
     if (!manualLogout && myUsername) {
       setSelfOnlineState(false, '已离线 · 连接已断开');
       onlineUsers = [];
@@ -1025,6 +1035,15 @@ function loadTabHistory(username) {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        for (const messages of Object.values(parsed)) {
+          if (!Array.isArray(messages)) continue;
+          for (const item of messages) {
+            if (item?.messageId && item.status === '发送中') {
+              item.status = '未确认';
+              item.reason = '页面刷新前未收到服务器回执';
+            }
+          }
+        }
         histories = parsed;
       }
     }
@@ -1107,6 +1126,14 @@ function handleJson(msg) {
       pushMessage('U:' + msg.from, { kind: 'text', from: msg.from, text: msg.text, ts: msg.ts });
       break;
 
+    case 'private_text_result': {
+      const reason = msg.reason || (msg.ok ? '服务器已转发' : '消息未能转发');
+      if (settlePrivateText(msg.messageId, msg.ok ? '已发送' : '未发送', reason) && !msg.ok) {
+        showToast(reason);
+      }
+      break;
+    }
+
     case 'group_created': {
       groups[msg.groupId] = { groupId: msg.groupId, groupName: msg.groupName, members: msg.members };
       const gKey = 'G:' + msg.groupId;
@@ -1143,30 +1170,56 @@ function handleJson(msg) {
 
     case 'file_meta': {
       const chatKey = msg.scope === 'private' ? ('U:' + msg.from) : ('G:' + msg.targetId);
-      incomingFiles[msg.transferId] = { meta: msg, chatKey, chunks: [], receivedBytes: 0, startMs: Date.now() };
-      updateProgress(`正在接收${msg.isImage ? '图片' : '文件'}: ${msg.fileName}`, 0, msg.fileSize, 0);
+      incomingFiles.set(msg.transferId, { meta: msg, chatKey, chunks: [], receivedBytes: 0, startMs: Date.now() });
+      updateProgress(msg.transferId, `正在接收${msg.isImage ? '图片' : '文件'}: ${msg.fileName}`, 0, msg.fileSize);
       break;
     }
 
     case 'file_complete': {
-      const t = incomingFiles[msg.transferId];
-      if (t) {
-        delete incomingFiles[msg.transferId];
-        const blob = new Blob(t.chunks, { type: t.meta.mimeType || 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        updateProgress(`接收完成: ${t.meta.fileName}`, t.meta.fileSize, t.meta.fileSize, 0);
-        pushMessage(t.chatKey, {
-          kind: t.meta.isImage ? 'image' : 'file',
-          from: t.meta.from, fileName: t.meta.fileName, fileSize: t.meta.fileSize, url, blob, ts: t.meta.ts
-        });
+      const t = incomingFiles.get(msg.transferId);
+      if (!t) break;
+      incomingFiles.delete(msg.transferId);
+      const ok = t.receivedBytes === t.meta.fileSize && t.chunks.length === t.meta.totalChunks;
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'file_received', transferId: msg.transferId, ok }));
       }
+      if (!ok) {
+        clearTransferProgress(msg.transferId);
+        showToast('文件接收不完整: ' + t.meta.fileName);
+        break;
+      }
+      const blob = new Blob(t.chunks, { type: t.meta.mimeType || 'application/octet-stream' });
+      updateProgress(msg.transferId, `接收完成: ${t.meta.fileName}`, t.meta.fileSize, t.meta.fileSize, 0, true);
+      pushMessage(t.chatKey, {
+        kind: t.meta.isImage ? 'image' : 'file',
+        from: t.meta.from, fileName: t.meta.fileName, fileSize: t.meta.fileSize,
+        url: URL.createObjectURL(blob), blob, ts: t.meta.ts
+      });
       break;
     }
 
-    case 'file_cancel':
-      delete incomingFiles[msg.transferId];
-      showToast('对方取消了文件传输: ' + (msg.reason || ''));
+    case 'file_delivered': {
+      const t = outgoingFiles.get(msg.transferId);
+      if (!t) break;
+      outgoingFiles.delete(msg.transferId);
+      updateProgress(msg.transferId, `接收方已确认: ${t.file.name}`, t.file.size, t.file.size, 0, true);
+      pushMessage(t.target.key, {
+        kind: t.isImage ? 'image' : 'file', from: myUsername,
+        fileName: t.file.name, fileSize: t.file.size,
+        url: URL.createObjectURL(t.file), blob: t.file, ts: t.ts
+      });
       break;
+    }
+
+    case 'file_cancel': {
+      const wasIncoming = incomingFiles.delete(msg.transferId);
+      const wasOutgoing = outgoingFiles.delete(msg.transferId);
+      if (wasIncoming || wasOutgoing) {
+        clearTransferProgress(msg.transferId);
+        showToast((wasOutgoing ? '文件传输失败: ' : '文件传输已取消: ') + (msg.reason || '传输已中止'));
+      }
+      break;
+    }
 
     case 'error':
       showToast(msg.message || '操作失败');
@@ -1175,29 +1228,44 @@ function handleJson(msg) {
 }
 
 function handleBinaryChunk(arrayBuffer) {
+  if (arrayBuffer.byteLength < 6) return;
   const view = new DataView(arrayBuffer);
   const idLen = view.getUint16(0, false);
+  if (idLen === 0 || 6 + idLen > arrayBuffer.byteLength) return;
   const transferId = new TextDecoder().decode(new Uint8Array(arrayBuffer, 2, idLen));
-  const chunkData = arrayBuffer.slice(2 + idLen + 4);
-  const t = incomingFiles[transferId];
+  const t = incomingFiles.get(transferId);
   if (!t) return;
+  const chunkIndex = view.getUint32(2 + idLen, false);
+  const chunkData = arrayBuffer.slice(2 + idLen + 4);
+  if (chunkIndex !== t.chunks.length || t.receivedBytes + chunkData.byteLength > t.meta.fileSize) return;
   t.chunks.push(chunkData);
   t.receivedBytes += chunkData.byteLength;
   const elapsedSec = Math.max(0.05, (Date.now() - t.startMs) / 1000);
-  updateProgress(`正在接收${t.meta.isImage ? '图片' : '文件'}: ${t.meta.fileName}`, t.receivedBytes, t.meta.fileSize, t.receivedBytes / elapsedSec);
+  updateProgress(transferId, `正在接收${t.meta.isImage ? '图片' : '文件'}: ${t.meta.fileName}`,
+    t.receivedBytes, t.meta.fileSize, t.receivedBytes / elapsedSec);
 }
 
-function updateProgress(label, done, total, speedBps) {
-  const bar = document.getElementById('transferBar');
+function clearTransferProgress(transferId) {
+  if (progressTransferId !== transferId) return;
+  clearTimeout(hideProgressTimer);
+  progressTransferId = null;
+  document.getElementById('transferBar').style.display = 'none';
+  document.getElementById('transferText').textContent = '';
+  document.getElementById('progressFill').style.width = '0%';
+  document.getElementById('transferPct').textContent = '0%';
+}
+
+function updateProgress(transferId, label, done, total, speedBps = 0, finished = false) {
+  progressTransferId = transferId;
   const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
   const speedText = speedBps > 0 ? ` · ${fmtSize(speedBps)}/s` : '';
-  bar.style.display = 'flex';
+  document.getElementById('transferBar').style.display = 'flex';
   document.getElementById('transferText').textContent = `${label} (${fmtSize(done)} / ${fmtSize(total)}${speedText})`;
   document.getElementById('progressFill').style.width = pct + '%';
   document.getElementById('transferPct').textContent = pct + '%';
 
   clearTimeout(hideProgressTimer);
-  if (pct >= 100) hideProgressTimer = setTimeout(() => { bar.style.display = 'none'; }, 2600);
+  if (finished) hideProgressTimer = setTimeout(() => clearTransferProgress(transferId), 2600);
 }
 
 function pushMessage(chatKey, item) {
@@ -1379,6 +1447,14 @@ function appendMessageDom(item) {
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
   meta.textContent = `${isSelf ? '我' : item.from} · ${fmtTime(item.ts)}`;
+  if (item.messageId) {
+    const status = document.createElement('span');
+    status.id = 'private-status-' + item.messageId;
+    status.className = 'private-status';
+    status.setAttribute('role', 'status');
+    renderPrivateStatus(status, item);
+    meta.appendChild(status);
+  }
   row.appendChild(meta);
 
   if (item.kind === 'text') {
@@ -1451,66 +1527,126 @@ function scrollBottom() {
   list.scrollTop = list.scrollHeight;
 }
 
+function createMessageId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function renderPrivateStatus(element, item) {
+  element.textContent = ' · ' + item.status;
+  element.title = item.reason;
+  element.classList.toggle('private-status-warning', item.status === '未发送' || item.status === '未确认');
+}
+
+function settlePrivateText(id, status, reason) {
+  const pending = pendingPrivateTexts.get(id);
+  if (!pending) return false;
+  pendingPrivateTexts.delete(id);
+  clearTimeout(pending.timer);
+  pending.item.status = status;
+  pending.item.reason = reason;
+  saveTabHistory();
+  const element = document.getElementById('private-status-' + id);
+  if (element) renderPrivateStatus(element, pending.item);
+  return true;
+}
+
 function sendCurrentText() {
-  if (!currentChat || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!currentChat) return;
   const input = document.getElementById('msgInput');
   const text = input.value.trim();
   if (!text) return;
-  input.value = '';
-  stopTyping();
-  const ts = Date.now();
-  if (currentChat.scope === 'private') {
-    ws.send(JSON.stringify({ type: 'private_text', to: currentChat.id, text }));
-  } else {
-    ws.send(JSON.stringify({ type: 'group_text', groupId: currentChat.id, text }));
+  if (ws?.readyState !== WebSocket.OPEN) {
+    showToast('连接已断开，文字已保留');
+    return;
   }
-  pushMessage(currentChat.key, { kind: 'text', from: myUsername, text, ts });
+  const target = currentChat;
+  if (target.scope === 'private' && !onlineUsers.includes(target.id)) {
+    showToast('用户 [' + target.id + '] 当前不在线，文字已保留');
+    return;
+  }
+
+  stopTyping();
+  const item = { kind: 'text', from: myUsername, text, ts: Date.now() };
+  if (target.scope === 'private') {
+    const id = createMessageId();
+    Object.assign(item, { messageId: id, status: '发送中', reason: '等待服务器回执' });
+    const timer = setTimeout(() => {
+      settlePrivateText(id, '未确认', '等待服务器回执超时');
+    }, 15000);
+    pendingPrivateTexts.set(id, { item, timer });
+    pushMessage(target.key, item);
+    try {
+      ws.send(JSON.stringify({ type: 'private_text', to: target.id, text, messageId: id }));
+    } catch {
+      settlePrivateText(id, '未发送', '连接已断开');
+      showToast('连接已断开，文字已保留');
+      return;
+    }
+  } else {
+    ws.send(JSON.stringify({ type: 'group_text', groupId: target.id, text }));
+    pushMessage(target.key, item);
+  }
+  input.value = '';
 }
 
 async function sendFileChunked(file, isImage) {
   if (!currentChat || !ws || ws.readyState !== WebSocket.OPEN) return;
   const target = { ...currentChat };
-  const transferId = Math.random().toString(36).slice(2, 12);
+  const socket = ws;
+  const transferId = createMessageId();
   const idBytes = new TextEncoder().encode(transferId);
-  const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-  const ts = Date.now();
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
   const startMs = Date.now();
+  outgoingFiles.set(transferId, { file, isImage, target, ts: startMs });
+  const isActive = () => socket.readyState === WebSocket.OPEN && outgoingFiles.has(transferId);
 
-  ws.send(JSON.stringify({
-    type: 'file_meta', transferId, scope: target.scope, targetId: target.id,
-    fileName: file.name, fileSize: file.size, isImage,
-    mimeType: file.type || 'application/octet-stream', totalChunks
-  }));
-  updateProgress(`正在发送${isImage ? '图片' : '文件'}: ${file.name}`, 0, file.size, 0);
+  try {
+    socket.send(JSON.stringify({
+      type: 'file_meta', transferId, scope: target.scope, targetId: target.id,
+      fileName: file.name, fileSize: file.size, isImage,
+      mimeType: file.type || 'application/octet-stream', totalChunks
+    }));
+    updateProgress(transferId, `正在发送${isImage ? '图片' : '文件'}: ${file.name}`, 0, file.size);
 
-  let offset = 0;
-  let chunkIndex = 0;
-  while (offset < file.size) {
-    while (ws.bufferedAmount > 512 * 1024) {
-      await new Promise(r => setTimeout(r, 15));
+    for (let chunkIndex = 0, offset = 0; offset < file.size; chunkIndex++) {
+      let lastDrainAt = Date.now();
+      let buffered = socket.bufferedAmount;
+      while (isActive() && socket.bufferedAmount > 512 * 1024) {
+        await new Promise(r => setTimeout(r, 15));
+        if (socket.bufferedAmount < buffered) lastDrainAt = Date.now();
+        buffered = socket.bufferedAmount;
+        if (Date.now() - lastDrainAt >= 30_000) throw new Error('连接长时间没有传输进展');
+      }
+      if (!isActive()) return;
+      const buf = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+      if (!isActive()) return;
+      const packet = new ArrayBuffer(2 + idBytes.length + 4 + buf.byteLength);
+      const view = new DataView(packet);
+      view.setUint16(0, idBytes.length, false);
+      new Uint8Array(packet, 2, idBytes.length).set(idBytes);
+      view.setUint32(2 + idBytes.length, chunkIndex, false);
+      new Uint8Array(packet, 2 + idBytes.length + 4).set(new Uint8Array(buf));
+      socket.send(packet);
+
+      offset += buf.byteLength;
+      const elapsedSec = Math.max(0.05, (Date.now() - startMs) / 1000);
+      updateProgress(transferId, `正在发送${isImage ? '图片' : '文件'}: ${file.name}`, offset, file.size, offset / elapsedSec);
+      await new Promise(r => setTimeout(r, 0));
     }
-    const buf = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
-    const packet = new ArrayBuffer(2 + idBytes.length + 4 + buf.byteLength);
-    const view = new DataView(packet);
-    view.setUint16(0, idBytes.length, false);
-    new Uint8Array(packet, 2, idBytes.length).set(idBytes);
-    view.setUint32(2 + idBytes.length, chunkIndex, false);
-    new Uint8Array(packet, 2 + idBytes.length + 4).set(new Uint8Array(buf));
-    ws.send(packet);
 
-    offset += buf.byteLength;
-    chunkIndex++;
-    const elapsedSec = Math.max(0.05, (Date.now() - startMs) / 1000);
-    updateProgress(`正在发送${isImage ? '图片' : '文件'}: ${file.name}`, offset, file.size, offset / elapsedSec);
-    await new Promise(r => setTimeout(r, 0));
+    if (!isActive()) return;
+    socket.send(JSON.stringify({ type: 'file_complete', transferId }));
+    updateProgress(transferId, `等待接收确认: ${file.name}`, file.size, file.size);
+  } catch {
+    if (outgoingFiles.delete(transferId)) {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'file_cancel', transferId }));
+      }
+      clearTransferProgress(transferId);
+      showToast('文件传输失败: ' + file.name);
+    }
   }
-
-  ws.send(JSON.stringify({ type: 'file_complete', transferId }));
-  updateProgress(`发送完成: ${file.name}`, file.size, file.size, 0);
-  pushMessage(target.key, {
-    kind: isImage ? 'image' : 'file', from: myUsername,
-    fileName: file.name, fileSize: file.size, url: URL.createObjectURL(file), blob: file, ts
-  });
 }
 
 function setCopiedAttachment(file, isImage) {
