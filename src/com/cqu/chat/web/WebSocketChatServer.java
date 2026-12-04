@@ -71,6 +71,7 @@ public class WebSocketChatServer {
     private final Map<String, WsSession> onlineClients = new ConcurrentHashMap<>();
     private final Set<WsSession> monitorSessions = ConcurrentHashMap.newKeySet();
     private final Map<String, GroupInfo> groups = new ConcurrentHashMap<>();
+    private final Map<String, Long> emptyGroupSince = new ConcurrentHashMap<>();
     private final Map<String, TransferRoute> transferRoutes = new ConcurrentHashMap<>();
     private final List<String> recentLogs = new CopyOnWriteArrayList<>();
     private final AtomicInteger groupIdSeq = new AtomicInteger(1000);
@@ -296,6 +297,22 @@ public class WebSocketChatServer {
             session.sendText(SimpleJson.obj("type", "login_resp", "ok", true, "username", name, "message", "登录成功"));
             log("用户上线: [" + name + "] (" + session.getRemoteAddress() + ")");
             broadcastOnlineList();
+            // 恢复该用户原本所属的群组（刷新或断网重连不掉群）
+            for (GroupInfo g : groups.values()) {
+                if (g.hasMember(name)) {
+                    emptyGroupSince.remove(g.getGroupId());
+                    String restoreJson = SimpleJson.obj(
+                            "type", "group_created",
+                            "groupId", g.getGroupId(),
+                            "groupName", g.getGroupName(),
+                            "creator", g.getCreator(),
+                            "members", g.getMembersSnapshot(),
+                            "restored", true
+                    );
+                    safeSendText(session, restoreJson);
+                    notifyGroupUpdate(g, "用户 [" + name + "] 已重新上线", name);
+                }
+            }
             broadcastMonitorState();
             return;
         }
@@ -568,6 +585,26 @@ public class WebSocketChatServer {
                 cleanupSession(s);
             }
         }
+        // 自动清理全员离线超过 30 秒的僵尸群组（同时支持 30 秒内刷新页面不掉群）
+        for (GroupInfo g : new ArrayList<>(groups.values())) {
+            boolean anyOnline = false;
+            for (String m : g.getMembersSnapshot()) {
+                if (onlineClients.containsKey(m)) {
+                    anyOnline = true;
+                    break;
+                }
+            }
+            if (anyOnline) {
+                emptyGroupSince.remove(g.getGroupId());
+            } else {
+                long since = emptyGroupSince.computeIfAbsent(g.getGroupId(), k -> now);
+                if (now - since > 30_000L) {
+                    groups.remove(g.getGroupId());
+                    emptyGroupSince.remove(g.getGroupId());
+                    log("[群组清理] 群组 " + g.getGroupId() + " (" + g.getGroupName() + ") 全员离线超时，已自动释放");
+                }
+            }
+        }
         broadcastMonitorState();
     }
 
@@ -589,13 +626,10 @@ public class WebSocketChatServer {
                 }
             }
             broadcastOnlineList();
+            // 离线时仅从在线列表剔除并通知群内其他在线成员，保留群成员身份以便刷新/重连恢复；仅主动 group_leave 才移出群组
             for (GroupInfo g : new ArrayList<>(groups.values())) {
-                if (g.removeMember(username)) {
-                    if (g.size() == 0) {
-                        groups.remove(g.getGroupId());
-                    } else {
-                        notifyGroupUpdate(g, "用户 [" + username + "] 已离线");
-                    }
+                if (g.hasMember(username)) {
+                    notifyGroupUpdate(g, "用户 [" + username + "] 已离线", username);
                 }
             }
             broadcastMonitorState();
@@ -603,6 +637,10 @@ public class WebSocketChatServer {
     }
 
     private void notifyGroupUpdate(GroupInfo group, String notice) {
+        notifyGroupUpdate(group, notice, null);
+    }
+
+    private void notifyGroupUpdate(GroupInfo group, String notice, String excludeUser) {
         String outJson = SimpleJson.obj(
                 "type", "group_update",
                 "groupId", group.getGroupId(),
@@ -611,6 +649,9 @@ public class WebSocketChatServer {
                 "notice", notice
         );
         for (String member : group.getMembersSnapshot()) {
+            if (excludeUser != null && excludeUser.equals(member)) {
+                continue;
+            }
             WsSession target = onlineClients.get(member);
             if (target != null) {
                 safeSendText(target, outJson);
@@ -656,11 +697,19 @@ public class WebSocketChatServer {
         }
         List<Map<String, Object>> groupList = new ArrayList<>();
         for (GroupInfo g : groups.values()) {
+            List<String> allMembers = g.getMembersSnapshot();
+            List<String> onlineMembers = new ArrayList<>();
+            for (String m : allMembers) {
+                if (onlineClients.containsKey(m)) {
+                    onlineMembers.add(m);
+                }
+            }
             Map<String, Object> item = new HashMap<>();
             item.put("groupId", g.getGroupId());
             item.put("groupName", g.getGroupName());
             item.put("creator", g.getCreator());
-            item.put("members", g.getMembersSnapshot());
+            item.put("members", allMembers);
+            item.put("onlineMembers", onlineMembers);
             groupList.add(item);
         }
         List<Map<String, Object>> transferList = new ArrayList<>();

@@ -996,12 +996,50 @@ function connectAndLogin(isAuto = false) {
   ws.onerror = () => { errEl.textContent = '无法连接服务器，请确认后端已启动'; };
 }
 
+function saveTabHistory() {
+  if (!myUsername) return;
+  try {
+    const serializable = {};
+    for (const [key, list] of Object.entries(histories)) {
+      serializable[key] = list.slice(-120).map(item => {
+        if (item.kind === 'image' || item.kind === 'file') {
+          return {
+            kind: 'system',
+            text: `[历史${item.kind === 'image' ? '图片' : '文件'}] ${item.from === myUsername ? '我' : item.from} 发送了 ${item.fileName} (${fmtSize(item.fileSize)})`,
+            ts: item.ts
+          };
+        }
+        return item;
+      });
+    }
+    sessionStorage.setItem('linkflow_hist_' + myUsername, JSON.stringify(serializable));
+    if (currentChat) {
+      sessionStorage.setItem('linkflow_chat_' + myUsername, JSON.stringify(currentChat));
+    }
+  } catch (e) {}
+}
+
+function loadTabHistory(username) {
+  try {
+    const raw = sessionStorage.getItem('linkflow_hist_' + username);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        histories = parsed;
+      }
+    }
+  } catch (e) {}
+}
+
 function handleJson(msg) {
   switch (msg.type) {
     case 'login_resp':
       if (msg.ok) {
         myUsername = msg.username;
         sessionStorage.setItem('linkflow_username', myUsername);
+        if (Object.keys(histories).length === 0) {
+          loadTabHistory(myUsername);
+        }
         document.getElementById('loginOverlay').style.display = 'none';
         document.getElementById('myName').textContent = myUsername;
         setUserAvatar(document.getElementById('myAvatar'), myUsername);
@@ -1009,6 +1047,13 @@ function handleJson(msg) {
         sendHeartbeat();
         clearInterval(heartbeatTimer);
         heartbeatTimer = setInterval(sendHeartbeat, 5000);
+        // 刷新后自动恢复刚才正在查看的私聊会话
+        try {
+          const savedChat = JSON.parse(sessionStorage.getItem('linkflow_chat_' + myUsername) || 'null');
+          if (savedChat && savedChat.scope === 'private' && savedChat.id && !currentChat) {
+            selectChat('private', savedChat.id);
+          }
+        } catch (e) {}
       } else {
         sessionStorage.removeItem('linkflow_username');
         document.getElementById('loginOverlay').style.display = 'flex';
@@ -1064,9 +1109,21 @@ function handleJson(msg) {
 
     case 'group_created': {
       groups[msg.groupId] = { groupId: msg.groupId, groupName: msg.groupName, members: msg.members };
-      pushMessage('G:' + msg.groupId, { kind: 'system', text: `${msg.creator} 创建了群组「${msg.groupName}」 · 成员：${msg.members.join('、')}` });
+      const gKey = 'G:' + msg.groupId;
+      if (!msg.restored && !(histories[gKey] && histories[gKey].length > 0)) {
+        pushMessage(gKey, { kind: 'system', text: `${msg.creator} 创建了群组「${msg.groupName}」 · 成员：${msg.members.join('、')}` });
+      }
       renderSidebar();
-      if (msg.creator === myUsername) selectChat('group', msg.groupId);
+      if (!msg.restored && msg.creator === myUsername) {
+        selectChat('group', msg.groupId);
+      } else if (msg.restored) {
+        try {
+          const savedChat = JSON.parse(sessionStorage.getItem('linkflow_chat_' + myUsername) || 'null');
+          if (savedChat && savedChat.scope === 'group' && savedChat.id === msg.groupId) {
+            selectChat('group', msg.groupId);
+          }
+        } catch (e) {}
+      }
       break;
     }
 
@@ -1146,6 +1203,7 @@ function updateProgress(label, done, total, speedBps) {
 function pushMessage(chatKey, item) {
   if (!histories[chatKey]) histories[chatKey] = [];
   histories[chatKey].push(item);
+  saveTabHistory();
   if (currentChat && currentChat.key === chatKey) {
     appendMessageDom(item);
     scrollBottom();
@@ -1212,6 +1270,7 @@ function selectChat(scope, id) {
   const key = (scope === 'private' ? 'U:' : 'G:') + id;
   if (currentChat?.key !== key) stopTyping();
   currentChat = { scope, id, key };
+  saveTabHistory();
   delete unread[key];
   document.getElementById('welcomePane').style.display = 'none';
   document.getElementById('chatPane').style.display = 'flex';
@@ -1611,10 +1670,15 @@ document.getElementById('reconnectBtn').onclick = () => {
 };
 document.getElementById('logoutBtn').onclick = () => {
   manualLogout = true;
+  if (myUsername) {
+    sessionStorage.removeItem('linkflow_hist_' + myUsername);
+    sessionStorage.removeItem('linkflow_chat_' + myUsername);
+  }
   sessionStorage.removeItem('linkflow_username');
   clearInterval(heartbeatTimer);
   if (ws) { try { ws.close(); } catch (e) {} }
   myUsername = '';
+  histories = {};
   onlineUsers = [];
   prevOnlineUsers = new Set();
   groups = {};

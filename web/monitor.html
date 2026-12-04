@@ -644,12 +644,19 @@ function connectMonitor() {
         </tr>`;
       }).join('') || '<tr><td colspan="4" class="empty-row">暂无在线用户</td></tr>';
 
-      document.getElementById('groupBody').innerHTML = groups.map(g => `<tr>
-        <td class="mono"><b>${esc(g.groupId)}</b></td>
-        <td><b>${esc(g.groupName)}</b></td>
-        <td>${esc(g.creator)}</td>
-        <td><div class="member-chips">${(g.members || []).map(m => `<span class="m-chip">${esc(m)}</span>`).join('')}</div></td>
-      </tr>`).join('') || '<tr><td colspan="4" class="empty-row">暂无活跃群组</td></tr>';
+      document.getElementById('groupBody').innerHTML = groups.map(g => {
+        const onSet = new Set(g.onlineMembers || g.members || []);
+        const chips = (g.members || []).map(m => {
+          const isOn = onSet.has(m);
+          return `<span class="m-chip" style="${isOn ? '' : 'opacity:0.48;text-decoration:line-through;'}" title="${isOn ? '在线' : '已离线'}">${esc(m)}${isOn ? '' : '(离线)'}</span>`;
+        }).join('');
+        return `<tr>
+          <td class="mono"><b>${esc(g.groupId)}</b></td>
+          <td><b>${esc(g.groupName)}</b></td>
+          <td>${esc(g.creator)}</td>
+          <td><div class="member-chips">${chips}</div></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="4" class="empty-row">暂无活跃群组</td></tr>';
 
       const tList = document.getElementById('transferList');
       if (transfers.length === 0) {
