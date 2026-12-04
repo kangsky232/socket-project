@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,20 +44,28 @@ import java.util.concurrent.atomic.AtomicLong;
 public class WebSocketChatServer {
     public static final int DEFAULT_PORT = 8080;
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    private static final long FILE_ACK_TIMEOUT_MS = 30_000L;
     private static final long HEARTBEAT_TIMEOUT_MS = 15_000L;
     private static final DateTimeFormatter LOG_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private static class TransferRoute {
-        final String sender;
-        final String scope; // "private" or "group"
+        final WsSession sender;
+        final Set<WsSession> recipients;
+        final Set<WsSession> pending;
+        final String scope;
         final String targetId;
         final String fileName;
         final boolean isImage;
         final long fileSize;
-        final AtomicLong forwardedBytes = new AtomicLong(0);
+        final AtomicLong forwardedBytes = new AtomicLong();
+        volatile long ackDeadline;
 
-        TransferRoute(String sender, String scope, String targetId, String fileName, boolean isImage, long fileSize) {
+        TransferRoute(WsSession sender, Set<WsSession> recipients, String scope, String targetId,
+                      String fileName, boolean isImage, long fileSize) {
             this.sender = sender;
+            this.recipients = Set.copyOf(recipients);
+            this.pending = ConcurrentHashMap.newKeySet();
+            this.pending.addAll(recipients);
             this.scope = scope;
             this.targetId = targetId;
             this.fileName = fileName;
@@ -318,16 +327,23 @@ public class WebSocketChatServer {
             case "private_text": {
                 String to = str(msg.get("to"));
                 String text = str(msg.get("text"));
-                long ts = System.currentTimeMillis();
+                String messageId = str(msg.get("messageId"));
+                if (!messageId.matches("[a-zA-Z0-9_-]{1,64}")) messageId = "";
                 WsSession target = onlineClients.get(to);
                 if (target == null || target.isClosed()) {
-                    session.sendText(SimpleJson.obj("type", "error", "message", "用户 [" + to + "] 当前不在线"));
-                    return;
+                    sendPrivateResult(session, messageId, false, "用户 [" + to + "] 当前不在线");
+                    break;
                 }
-                String outJson = SimpleJson.obj("type", "private_text", "from", sender, "to", to, "text", text, "ts", ts);
-                safeSendText(target, outJson);
+                String outJson = SimpleJson.obj("type", "private_text", "from", sender, "to", to,
+                        "text", text, "ts", System.currentTimeMillis());
+                if (!safeSendText(target, outJson)) {
+                    sendPrivateResult(session, messageId, false, "连接已断开，消息未能转发");
+                    break;
+                }
                 privateMsgCount.incrementAndGet();
-                log("[私聊] " + sender + " -> " + to + " (" + text.length() + "字)");
+                sendPrivateResult(session, messageId, true, "");
+                log("[私聊] " + sender + " -> " + to + " (" + text.length() + "字)"
+                        + (messageId.isEmpty() ? "" : " | messageId=" + messageId));
                 broadcastMonitorState();
                 break;
             }
@@ -397,6 +413,13 @@ public class WebSocketChatServer {
                 String groupId = str(msg.get("groupId"));
                 GroupInfo group = groups.get(groupId);
                 if (group != null && group.removeMember(sender)) {
+                    for (Map.Entry<String, TransferRoute> entry : transferRoutes.entrySet()) {
+                        TransferRoute route = entry.getValue();
+                        if ("group".equals(route.scope) && groupId.equals(route.targetId)
+                                && (route.sender == session || route.pending.contains(session))) {
+                            cancelTransfer(entry.getKey(), route, "传输参与者已退出群组");
+                        }
+                    }
                     notifyGroupUpdate(group, "用户 [" + sender + "] 退出了群组");
                     if (group.size() == 0) {
                         groups.remove(groupId);
@@ -417,10 +440,20 @@ public class WebSocketChatServer {
                 int totalChunks = (int) num(msg.get("totalChunks"));
                 long ts = System.currentTimeMillis();
 
-                if (!validateRoute(session, scope, targetId)) {
+                Set<WsSession> recipients = fileRecipients(session, scope, targetId);
+                if (recipients.isEmpty()) {
+                    sendFileCancel(session, transferId, "没有可接收文件的在线用户");
                     return;
                 }
-                transferRoutes.put(transferId, new TransferRoute(sender, scope, targetId, fileName, isImage, fileSize));
+                TransferRoute route = new TransferRoute(session, recipients, scope, targetId, fileName, isImage, fileSize);
+                if (transferRoutes.putIfAbsent(transferId, route) != null) {
+                    sendFileCancel(session, transferId, "传输编号重复");
+                    return;
+                }
+                if (session.isClosed()) {
+                    cancelTransfer(transferId, route, "发送方已离线");
+                    break;
+                }
                 String outJson = SimpleJson.obj(
                         "type", "file_meta",
                         "transferId", transferId,
@@ -434,7 +467,18 @@ public class WebSocketChatServer {
                         "totalChunks", totalChunks,
                         "ts", ts
                 );
-                forwardTextByRoute(sender, scope, targetId, outJson);
+                for (WsSession recipient : route.recipients) {
+                    if (transferRoutes.get(transferId) != route) break;
+                    if (recipient.isClosed()) {
+                        cancelTransfer(transferId, route, "接收方已离线");
+                        break;
+                    }
+                    safeSendText(recipient, outJson);
+                    // A disconnect can cancel the route while metadata is being written.
+                    if (transferRoutes.get(transferId) != route) {
+                        sendFileCancel(recipient, transferId, "传输已中止");
+                    }
+                }
                 log("[" + (isImage ? "图片" : "文件") + "开始] " + sender + " -> " + scope + ":" + targetId
                         + " | " + fileName + " (" + fileSize + "B, " + totalChunks + "片)");
                 broadcastMonitorState();
@@ -442,29 +486,40 @@ public class WebSocketChatServer {
             }
             case "file_complete": {
                 String transferId = str(msg.get("transferId"));
-                TransferRoute route = transferRoutes.remove(transferId);
-                if (route != null && route.sender.equals(sender)) {
-                    String outJson = SimpleJson.obj(
-                            "type", "file_complete",
-                            "transferId", transferId,
-                            "scope", route.scope,
-                            "targetId", route.targetId,
-                            "from", sender
-                    );
-                    forwardTextByRoute(sender, route.scope, route.targetId, outJson);
+                TransferRoute route = transferRoutes.get(transferId);
+                if (route == null || route.sender != session || route.ackDeadline != 0) break;
+                route.ackDeadline = System.currentTimeMillis() + FILE_ACK_TIMEOUT_MS;
+                String completion = SimpleJson.obj("type", "file_complete", "transferId", transferId);
+                for (WsSession recipient : route.recipients) {
+                    if (transferRoutes.get(transferId) != route) break;
+                    if (recipient.isClosed()) {
+                        cancelTransfer(transferId, route, "接收方已离线");
+                        break;
+                    }
+                    safeSendText(recipient, completion);
+                }
+                break;
+            }
+            case "file_received": {
+                String transferId = str(msg.get("transferId"));
+                TransferRoute route = transferRoutes.get(transferId);
+                if (route == null || route.ackDeadline == 0 || !route.pending.contains(session)) break;
+                if (!bool(msg.get("ok"))) {
+                    cancelTransfer(transferId, route, "接收方未收到完整文件");
+                } else if (route.pending.remove(session) && route.pending.isEmpty()
+                        && transferRoutes.remove(transferId, route)) {
+                    safeSendText(route.sender, SimpleJson.obj("type", "file_delivered", "transferId", transferId));
                     fileTransferCount.incrementAndGet();
-                    log("[传输完成] " + sender + " -> " + route.scope + ":" + route.targetId + " | " + route.fileName);
+                    log("[接收已确认] " + route.sender.getUsername() + " | " + route.scope + ":" + route.targetId + " | " + route.fileName);
                     broadcastMonitorState();
                 }
                 break;
             }
             case "file_cancel": {
                 String transferId = str(msg.get("transferId"));
-                TransferRoute route = transferRoutes.remove(transferId);
-                if (route != null && route.sender.equals(sender)) {
-                    String outJson = SimpleJson.obj("type", "file_cancel", "transferId", transferId, "reason", str(msg.get("reason")));
-                    forwardTextByRoute(sender, route.scope, route.targetId, outJson);
-                    broadcastMonitorState();
+                TransferRoute route = transferRoutes.get(transferId);
+                if (route != null && route.sender == session) {
+                    cancelTransfer(transferId, route, "发送方取消了传输");
                 }
                 break;
             }
@@ -488,79 +543,63 @@ public class WebSocketChatServer {
         }
         String transferId = new String(payload, 2, idLen, StandardCharsets.UTF_8);
         TransferRoute route = transferRoutes.get(transferId);
-        if (route == null || !route.sender.equals(sender)) {
-            return;
-        }
+        if (route == null || route.sender != session || route.ackDeadline != 0) return;
 
         int chunkBytes = payload.length - (2 + idLen + 4);
-        if (chunkBytes > 0) {
+        int forwarded = 0;
+        for (WsSession recipient : route.recipients) {
+            if (transferRoutes.get(transferId) != route) break;
+            if (recipient.isClosed()) {
+                cancelTransfer(transferId, route, "接收方已离线");
+                break;
+            }
+            if (safeSendBinary(recipient, payload)) forwarded++;
+        }
+        if (forwarded > 0) {
             route.forwardedBytes.addAndGet(chunkBytes);
-        }
-
-        if ("private".equals(route.scope)) {
-            WsSession target = onlineClients.get(route.targetId);
-            if (target != null) {
-                safeSendBinary(target, payload);
-                totalBytesForwarded.addAndGet(Math.max(0, chunkBytes));
-            }
-        } else if ("group".equals(route.scope)) {
-            GroupInfo group = groups.get(route.targetId);
-            if (group != null && group.hasMember(sender)) {
-                for (String member : group.getMembersSnapshot()) {
-                    if (!member.equals(sender)) {
-                        WsSession target = onlineClients.get(member);
-                        if (target != null) {
-                            safeSendBinary(target, payload);
-                            totalBytesForwarded.addAndGet(Math.max(0, chunkBytes));
-                        }
-                    }
-                }
-            }
+            totalBytesForwarded.addAndGet((long) chunkBytes * forwarded);
         }
     }
 
-    private boolean validateRoute(WsSession senderSession, String scope, String targetId) throws IOException {
+    private Set<WsSession> fileRecipients(WsSession sender, String scope, String targetId) {
         if ("private".equals(scope)) {
-            WsSession target = onlineClients.get(targetId);
-            if (target == null || target.isClosed()) {
-                senderSession.sendText(SimpleJson.obj("type", "error", "message", "传输失败：目标用户 [" + targetId + "] 不在线"));
-                return false;
-            }
-            return true;
-        } else if ("group".equals(scope)) {
-            GroupInfo group = groups.get(targetId);
-            if (group == null || !group.hasMember(senderSession.getUsername())) {
-                senderSession.sendText(SimpleJson.obj("type", "error", "message", "传输失败：群组不存在或您不在群中"));
-                return false;
-            }
-            return true;
+            WsSession recipient = onlineClients.get(targetId);
+            return recipient == null || recipient.isClosed() ? Set.of() : Set.of(recipient);
         }
-        return false;
+        GroupInfo group = "group".equals(scope) ? groups.get(targetId) : null;
+        if (group == null || !group.hasMember(sender.getUsername())) return Set.of();
+
+        Set<WsSession> recipients = new HashSet<>();
+        for (String member : group.getMembersSnapshot()) {
+            WsSession recipient = onlineClients.get(member);
+            if (recipient != null && recipient != sender && !recipient.isClosed()) recipients.add(recipient);
+        }
+        return recipients;
     }
 
-    private void forwardTextByRoute(String sender, String scope, String targetId, String outJson) {
-        if ("private".equals(scope)) {
-            WsSession target = onlineClients.get(targetId);
-            if (target != null) {
-                safeSendText(target, outJson);
-            }
-        } else if ("group".equals(scope)) {
-            GroupInfo group = groups.get(targetId);
-            if (group != null) {
-                for (String member : group.getMembersSnapshot()) {
-                    if (!member.equals(sender)) {
-                        WsSession target = onlineClients.get(member);
-                        if (target != null) {
-                            safeSendText(target, outJson);
-                        }
-                    }
-                }
-            }
+    private void sendFileCancel(WsSession session, String transferId, String reason) {
+        if (!session.isClosed()) {
+            safeSendText(session, SimpleJson.obj("type", "file_cancel", "transferId", transferId, "reason", reason));
         }
+    }
+
+    private void cancelTransfer(String transferId, TransferRoute route, String reason) {
+        if (!transferRoutes.remove(transferId, route)) return;
+        sendFileCancel(route.sender, transferId, reason);
+        for (WsSession recipient : route.pending) {
+            sendFileCancel(recipient, transferId, reason);
+        }
+        broadcastMonitorState();
     }
 
     private void checkTimeouts() {
         long now = System.currentTimeMillis();
+        for (Map.Entry<String, TransferRoute> entry : transferRoutes.entrySet()) {
+            TransferRoute route = entry.getValue();
+            if (route.ackDeadline != 0 && now >= route.ackDeadline) {
+                cancelTransfer(entry.getKey(), route, "等待接收确认超时");
+            }
+        }
         for (WsSession s : new ArrayList<>(onlineClients.values())) {
             if (now - s.getLastActiveTimeMillis() > HEARTBEAT_TIMEOUT_MS) {
                 log("心跳超时，自动剔除离线用户: [" + s.getUsername() + "] (" + s.getRemoteAddress() + ")");
@@ -580,12 +619,12 @@ public class WebSocketChatServer {
         String username = session.getUsername();
         if (username != null && onlineClients.remove(username, session)) {
             log("用户下线并从在线列表移除: [" + username + "]");
-            // 清理该用户尚未完成的文件传输并通知接收方
-            for (Map.Entry<String, TransferRoute> e : new ArrayList<>(transferRoutes.entrySet())) {
-                if (username.equals(e.getValue().sender) && transferRoutes.remove(e.getKey(), e.getValue())) {
-                    TransferRoute r = e.getValue();
-                    String cancelJson = SimpleJson.obj("type", "file_cancel", "transferId", e.getKey(), "reason", "发送方已离线");
-                    forwardTextByRoute(username, r.scope, r.targetId, cancelJson);
+            for (Map.Entry<String, TransferRoute> entry : transferRoutes.entrySet()) {
+                TransferRoute route = entry.getValue();
+                if (route.sender == session) {
+                    cancelTransfer(entry.getKey(), route, "发送方已离线");
+                } else if (route.pending.contains(session)) {
+                    cancelTransfer(entry.getKey(), route, "接收方已离线");
                 }
             }
             broadcastOnlineList();
@@ -668,7 +707,7 @@ public class WebSocketChatServer {
             TransferRoute tr = e.getValue();
             Map<String, Object> item = new HashMap<>();
             item.put("transferId", e.getKey());
-            item.put("sender", tr.sender);
+            item.put("sender", tr.sender.getUsername());
             item.put("scope", tr.scope);
             item.put("targetId", tr.targetId);
             item.put("fileName", tr.fileName);
@@ -713,19 +752,32 @@ public class WebSocketChatServer {
         }
     }
 
-    private void safeSendText(WsSession s, String json) {
-        try {
-            s.sendText(json);
-        } catch (IOException e) {
-            cleanupSession(s);
+    private void sendPrivateResult(WsSession session, String messageId, boolean ok, String reason) {
+        if (!messageId.isEmpty()) {
+            safeSendText(session, SimpleJson.obj("type", "private_text_result", "messageId", messageId,
+                    "ok", ok, "reason", reason));
+        } else if (!ok) {
+            safeSendText(session, SimpleJson.obj("type", "error", "message", reason));
         }
     }
 
-    private void safeSendBinary(WsSession s, byte[] data) {
+    private boolean safeSendText(WsSession s, String json) {
         try {
-            s.sendBinary(data);
+            s.sendText(json);
+            return true;
         } catch (IOException e) {
             cleanupSession(s);
+            return false;
+        }
+    }
+
+    private boolean safeSendBinary(WsSession s, byte[] data) {
+        try {
+            s.sendBinary(data);
+            return true;
+        } catch (IOException e) {
+            cleanupSession(s);
+            return false;
         }
     }
 
